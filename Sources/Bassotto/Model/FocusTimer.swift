@@ -15,6 +15,7 @@ final class FocusTimer {
     /// Seconds left, refreshed every second while running (for the menu bar and dashboard).
     private(set) var secondsLeft = 0
     private(set) var completedToday = 0
+    private(set) var breaksToday = 0
 
     @ObservationIgnored var onStart: (Mode, _ total: TimeInterval, _ remaining: TimeInterval) -> Void = { _, _, _ in }
     @ObservationIgnored var onEnd: (Mode, _ finished: Bool) -> Void = { _, _ in }
@@ -73,11 +74,9 @@ final class FocusTimer {
         ticker?.invalidate(); ticker = nil
         endDate = nil
         secondsLeft = 0
-        if mode == .focus {
-            let today = Calendar.current.startOfDay(for: .now)
-            if today != day { day = today; completedToday = 0 }
-            completedToday += 1
-        }
+        let today = Calendar.current.startOfDay(for: .now)
+        if today != day { day = today; completedToday = 0; breaksToday = 0 }
+        if mode == .focus { completedToday += 1 } else { breaksToday += 1 }
         onEnd(mode, true)
         let content = UNMutableNotificationContent()
         content.title = mode == .focus ? "Focus session done 🐾" : "Break's over 🐾"

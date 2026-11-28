@@ -17,14 +17,17 @@ struct BassottoApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let settings = AppSettings()
     let focus = FocusTimer()
+    let weather = WeatherService()
     let stats = TypingStats()
     lazy var stage = StageController(settings: settings, focus: focus)
     lazy var dashboard = DashboardWindow { [unowned self] in
-        DashboardView(settings: settings, focus: focus, stats: stats, stage: stage)
+        DashboardView(settings: settings, focus: focus, stats: stats, stage: stage, weather: weather)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         stage.openDashboard = { [unowned self] in dashboard.show() }
+        stage.weather = weather
+        stage.stats = stats
         stage.start()
         stats.start()
     }

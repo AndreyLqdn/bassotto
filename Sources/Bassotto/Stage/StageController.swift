@@ -23,6 +23,14 @@ final class StageController: NSObject {
     @ObservationIgnored private var lastKeyCount: UInt32 = 0
     @ObservationIgnored private var lastTypedAt = Date.distantPast
     @ObservationIgnored private var nextPawIsLeft = true
+    @ObservationIgnored private var hiddenForFullScreen = false
+    @ObservationIgnored let moments = DailyMoments()
+    @ObservationIgnored let chime = Chime()
+    @ObservationIgnored var weather: WeatherService?
+    @ObservationIgnored var stats: TypingStats?
+
+    /// Respect "Reduce motion" (System Settings → Accessibility → Display).
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     init(settings: AppSettings, focus: FocusTimer) {
         self.settings = settings
@@ -36,15 +44,20 @@ final class StageController: NSObject {
         place()
         panel.orderFrontRegardless()
 
+        hud.onAnyButton = { [weak self] in self?.chime.stop() }
         focus.onStart = { [weak self] mode, total, remaining in self?.sessionStarted(mode, total: total, remaining: remaining) }
         focus.onEnd = { [weak self] mode, finished in self?.sessionEnded(mode, finished: finished) }
 
+        moments.eveningHour = { [weak self] in self?.settings.eveningHour ?? 18 }
+        moments.present = { [weak self] moment in self?.present(moment) ?? false }
+        Task { await weather?.refresh() }
         lastKeyCount = Self.keyCount()
         NotificationCenter.default.addObserver(self, selector: #selector(place),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         every(1.0 / 12) { $0.followTyping() }
         every(1) { $0.updateFocusText() }
         every(2) { $0.checkIdle() }
+        every(2) { $0.hideDuringFullScreen() }
         every(3.5) { $0.maybeBlink() }
         every(9) { $0.maybeWag() }
         every(30) { $0.place() }          // the Dock grows/shrinks as apps open and quit
@@ -119,6 +132,44 @@ final class StageController: NSObject {
         }
     }
 
+    // MARK: Daily moments
+
+    private func present(_ moment: DailyMoments.Moment) -> Bool {
+        guard isVisible, !focus.isRunning else { return false }
+        switch moment {
+        case .morning:
+            guard let weather else { return false }
+            guard let f = weather.today, let line = weather.morningLine else {
+                if weather.cityName != nil { Task { await weather.refresh() } }
+                return false                       // try again once the forecast is in
+            }
+            dog?.wag(times: 3)
+            hud.show(icon: f.symbol, tint: [.orange, .yellow], title: OverviewPane.greeting(),
+                     message: line, buttons: [.init(title: "Thanks!") {}], dismissAfter: 10)
+        case .note:
+            guard let note = PersonalContent.shared.noteForToday else { return false }
+            dog?.wag(times: 5)
+            play("Pop")
+            hud.show(icon: "envelope.open.fill", tint: [.pink, .red], title: "A note for you 💌",
+                     message: note, buttons: [.init(title: "❤️", prominent: true) {}], dismissAfter: 30)
+        case .evening:
+            stats?.sample()
+            let keys = stats?.todayTotal ?? 0
+            guard keys > 200 || focus.completedToday > 0 else { return false }   // she wasn't working today
+            var parts: [String] = []
+            if focus.completedToday > 0 { parts.append("\(focus.completedToday) focus session\(focus.completedToday == 1 ? "" : "s")") }
+            if focus.breaksToday > 0 { parts.append("\(focus.breaksToday) break\(focus.breaksToday == 1 ? "" : "s")") }
+            parts.append("\(keys.formatted()) keys")
+            dog?.wag(times: 4)
+            hud.show(icon: "moon.stars.fill", tint: [.indigo, .purple], title: "That's a wrap for today 🐾",
+                     message: parts.joined(separator: " · ") + ". Proud of you!",
+                     buttons: [.init(title: "Open dashboard") { [weak self] in self?.openDashboard() },
+                               .init(title: "Good night") {}],
+                     dismissAfter: 20)
+        }
+        return true
+    }
+
     // MARK: Position
 
     /// Her spot if she dragged him, otherwise on the Dock's top edge just left of the Trash.
@@ -149,6 +200,7 @@ final class StageController: NSObject {
     // MARK: Behaviour
 
     private func click() {
+        chime.stop()
         guard let dog else { return }
         if wakeIfAsleep() { return }
         switch settings.clickAction {
@@ -166,7 +218,7 @@ final class StageController: NSObject {
     /// Front paws tap along as she types: one paw per key, alternating, back down when she stops.
     /// Reads the system keystroke counter (how many, never which): no permission needed.
     private func followTyping() {
-        guard isVisible, !asleep, let dog else { return }
+        guard isVisible, !asleep, !reduceMotion, let dog else { return }
         let now = Self.keyCount()
         defer { lastKeyCount = now }
         if now > lastKeyCount {
@@ -189,10 +241,12 @@ final class StageController: NSObject {
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         if !asleep, idle >= sleepAfter, !focus.isRunning {
             asleep = true
-            dog.show(.asleep); dog.showZzz(true); dog.breathe(true)
+            dog.show(.asleep)
+            if !reduceMotion { dog.showZzz(true); dog.breathe(true) }
         } else if asleep, idle < 3 {
             wakeIfAsleep()
         }
+        if idle < 5 { moments.check() }
     }
 
     @discardableResult
@@ -216,17 +270,51 @@ final class StageController: NSObject {
     }
 
     private func maybeWag() {
-        guard isVisible, !asleep, !isTyping, Date() >= busyUntil, Double.random(in: 0..<1) < 0.35, let dog, dog.pose == .awake else { return }
+        guard isVisible, !asleep, !isTyping, !reduceMotion, Date() >= busyUntil, Double.random(in: 0..<1) < 0.35, let dog, dog.pose == .awake else { return }
         dog.wag()
     }
 
+    /// Our own synthesized sounds: "Pop" = hi, "Tink" = session starts, "Glass" = gentle ~8 s alarm.
     private func play(_ name: String) {
         guard settings.soundsOn else { return }
-        NSSound(named: NSSound.Name(name))?.play()
+        switch name {
+        case "Pop": chime.softPop()
+        case "Tink": chime.start()
+        case "Glass": chime.alarm()
+        default: NSSound(named: NSSound.Name(name))?.play()
+        }
     }
 
     private static func keyCount() -> UInt32 {
         CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+    }
+
+    /// Steps aside while a full-screen app (a video, a presentation) is in front.
+    private func hideDuringFullScreen() {
+        guard isVisible, let panel else { return }
+        let full = Self.frontAppIsFullScreen()
+        if full, !hiddenForFullScreen {
+            hiddenForFullScreen = true
+            panel.orderOut(nil)
+        } else if !full, hiddenForFullScreen {
+            hiddenForFullScreen = false
+            panel.orderFrontRegardless()
+        }
+    }
+
+    /// True when the frontmost app has a normal-level window covering a whole screen.
+    /// Reads window bounds only (no window contents, no permission needed).
+    private static func frontAppIsFullScreen() -> Bool {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let screens = NSScreen.screens.map(\.frame.size)
+        return list.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? Int32) == pid,
+                  (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            return screens.contains { $0.width == b["Width"] && $0.height == b["Height"] }
+        }
     }
 
     // MARK: Menu actions

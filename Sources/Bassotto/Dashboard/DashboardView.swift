@@ -8,15 +8,16 @@ struct DashboardView: View {
     let focus: FocusTimer
     let stats: TypingStats
     let stage: StageController
+    let weather: WeatherService
 
     enum Section: String, CaseIterable, Identifiable {
-        case dog, focus, stats
+        case today, dog, focus, stats
         var id: String { rawValue }
-        var title: String { switch self { case .dog: "Your dog"; case .focus: "Focus"; case .stats: "Typing stats" } }
-        var icon: String { switch self { case .dog: "pawprint.fill"; case .focus: "timer"; case .stats: "chart.bar.fill" } }
+        var title: String { switch self { case .today: "Today"; case .dog: "Your dog"; case .focus: "Focus"; case .stats: "Typing stats" } }
+        var icon: String { switch self { case .today: "sun.horizon.fill"; case .dog: "pawprint.fill"; case .focus: "timer"; case .stats: "chart.bar.fill" } }
     }
 
-    @State private var section: Section? = .dog
+    @State private var section: Section? = .today
 
     var body: some View {
         NavigationSplitView {
@@ -25,7 +26,8 @@ struct DashboardView: View {
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {
-            switch section ?? .dog {
+            switch section ?? .today {
+            case .today: OverviewPane(settings: settings, focus: focus, stats: stats, weather: weather)
             case .dog: DogPane(settings: settings, stage: stage)
             case .focus: FocusPane(settings: settings, focus: focus)
             case .stats: StatsPane(stats: stats)

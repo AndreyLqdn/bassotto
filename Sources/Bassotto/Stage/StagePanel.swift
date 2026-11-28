@@ -1,8 +1,8 @@
 import AppKit
 
-/// The borderless, transparent strip the dog lives in. It sits just above the Dock's
-/// level (so sleeping paws can dangle over its edge), follows you to every Space
-/// including full-screen apps, and never steals focus from the app you're using.
+/// The borderless, transparent window the dog lives in. It sits just above the Dock's
+/// level, follows you to every Space, never steals focus, and is left out of screen
+/// sharing and screenshots so he never shows up in her calls or presentations.
 final class StagePanel: NSPanel {
     init(size: CGSize) {
         super.init(
@@ -19,6 +19,7 @@ final class StagePanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
+        sharingType = .none
     }
 
     override var canBecomeKey: Bool { false }

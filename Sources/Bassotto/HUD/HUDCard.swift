@@ -13,6 +13,8 @@ final class HUD {
         let action: () -> Void
     }
 
+    /// Called whenever she presses a button on a card (used to silence the alarm).
+    var onAnyButton: () -> Void = {}
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
 
@@ -21,7 +23,7 @@ final class HUD {
         hideTask?.cancel()
         let view = HUDCardView(icon: icon, tint: tint, title: title, message: message,
                                buttons: buttons.map { b in Button(title: b.title, prominent: b.prominent) { [weak self] in
-                                   b.action(); self?.hide()
+                                   self?.onAnyButton(); b.action(); self?.hide()
                                } })
         let host = NSHostingView(rootView: view)
         host.layoutSubtreeIfNeeded()
