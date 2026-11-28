@@ -24,6 +24,9 @@ final class AppSettings {
     var clickAction: ClickAction { didSet { defaults.set(clickAction.rawValue, forKey: "clickAction") } }
     var focusMinutes: Int { didSet { defaults.set(focusMinutes, forKey: "focusMinutes") } }
     var soundsOn: Bool { didSet { defaults.set(soundsOn, forKey: "soundsOn") } }
+    var breakMinutes: Int { didSet { defaults.set(breakMinutes, forKey: "breakMinutes") } }
+    /// How big he is (1 = normal). The drawings stay sharp up to 2×.
+    var dogScale: Double { didSet { defaults.set(dogScale, forKey: "dogScale") } }
     /// Where she dragged him (window origin, screen points). nil = his spot on the Dock by the Trash.
     var customOrigin: CGPoint? {
         didSet {
@@ -37,6 +40,10 @@ final class AppSettings {
         let minutes = defaults.integer(forKey: "focusMinutes")
         focusMinutes = minutes > 0 ? minutes : 25
         soundsOn = defaults.object(forKey: "soundsOn") as? Bool ?? true
+        let brk = defaults.integer(forKey: "breakMinutes")
+        breakMinutes = brk > 0 ? brk : 5
+        let scale = defaults.double(forKey: "dogScale")
+        dogScale = scale > 0 ? scale : 1
         if let xy = defaults.array(forKey: "customOrigin") as? [Double], xy.count == 2 {
             customOrigin = CGPoint(x: xy[0], y: xy[1])
         }

@@ -5,8 +5,10 @@ struct BassottoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra("Bassotto", systemImage: "pawprint.fill") {
+        MenuBarExtra {
             MenuContent(app: appDelegate)
+        } label: {
+            MenuBarLabel(focus: appDelegate.focus)
         }
     }
 }
@@ -25,6 +27,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stage.openDashboard = { [unowned self] in dashboard.show() }
         stage.start()
         stats.start()
+    }
+}
+
+/// The menu bar icon; while a session runs it also shows the minutes left ("20m").
+private struct MenuBarLabel: View {
+    let focus: FocusTimer
+    var body: some View {
+        if focus.isRunning {
+            let s = focus.secondsLeft
+            HStack(spacing: 4) {
+                Image(systemName: focus.mode == .focus ? "pawprint.fill" : "cup.and.saucer.fill")
+                Text(s >= 60 ? "\((s + 59) / 60)m" : "\(s)s").monospacedDigit()
+            }
+        } else {
+            Image(systemName: "pawprint.fill")
+        }
     }
 }
 

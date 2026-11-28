@@ -73,6 +73,17 @@ private struct DogPane: View {
                 .labelsHidden()
             }
 
+            Section("Size") {
+                Slider(value: $settings.dogScale, in: 0.7...1.8, step: 0.1) {
+                    Text("Size")
+                } minimumValueLabel: {
+                    Image(systemName: "pawprint").font(.caption)
+                } maximumValueLabel: {
+                    Image(systemName: "pawprint.fill").font(.title3)
+                }
+                .onChange(of: settings.dogScale) { _, _ in stage.applyScale() }
+            }
+
             Section {
                 LabeledContent("Spot", value: settings.customOrigin == nil ? "On the Dock, by the Trash" : "Where you put him")
                 Button("Put him back on the Dock") { stage.resetPosition() }
@@ -128,6 +139,9 @@ private struct FocusPane: View {
                     LabeledContent("Length", value: "\(settings.focusMinutes) min")
                 }
                 .disabled(focus.isRunning)
+                Stepper(value: $settings.breakMinutes, in: 1...30) {
+                    LabeledContent("Break", value: "\(settings.breakMinutes) min")
+                }
                 LabeledContent("Completed today", value: "\(focus.completedToday)")
             }
 

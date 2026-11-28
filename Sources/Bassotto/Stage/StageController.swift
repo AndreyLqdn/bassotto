@@ -11,6 +11,7 @@ final class StageController: NSObject {
 
     @ObservationIgnored let settings: AppSettings
     @ObservationIgnored let focus: FocusTimer
+    @ObservationIgnored let hud = HUD()
     @ObservationIgnored var openDashboard: () -> Void = {}
 
     @ObservationIgnored private let sleepAfter: TimeInterval = 600
@@ -29,34 +30,14 @@ final class StageController: NSObject {
     }
 
     func start() {
-        let panel = StagePanel(size: SpriteDog.canvas)
-        let dog = SpriteDog(frame: CGRect(origin: .zero, size: SpriteDog.canvas))
-        dog.onClick = { [weak self] in self?.click() }
-        dog.onDrag = { [weak self] d in self?.drag(by: d) }
-        dog.onDragEnd = { [weak self] in self?.settings.customOrigin = self?.panel?.frame.origin }
-        dog.setCoat(settings.coat.color)
-        panel.contentView = dog
+        let panel = StagePanel(size: SpriteDog.canvas(scale: settings.dogScale))
         self.panel = panel
-        self.dog = dog
+        buildDog()
         place()
         panel.orderFrontRegardless()
 
-        focus.onStart = { [weak self] total in
-            guard let self else { return }
-            self.dog?.showFocusBar(total: total, remaining: total)
-            self.updateFocusText()
-            self.dog?.say("Focus: \(Int(total / 60)) min")
-            self.play("Tink")
-        }
-        focus.onEnd = { [weak self] finished in
-            guard let self else { return }
-            self.dog?.hideFocusBar()
-            guard finished else { self.dog?.say("Stopped"); return }
-            self.wakeIfAsleep()
-            self.dog?.say("Done! Break time 🐾", seconds: 5)
-            self.dog?.wag(times: 5)
-            self.play("Glass")
-        }
+        focus.onStart = { [weak self] mode, total, remaining in self?.sessionStarted(mode, total: total, remaining: remaining) }
+        focus.onEnd = { [weak self] mode, finished in self?.sessionEnded(mode, finished: finished) }
 
         lastKeyCount = Self.keyCount()
         NotificationCenter.default.addObserver(self, selector: #selector(place),
@@ -67,6 +48,75 @@ final class StageController: NSObject {
         every(3.5) { $0.maybeBlink() }
         every(9) { $0.maybeWag() }
         every(30) { $0.place() }          // the Dock grows/shrinks as apps open and quit
+    }
+
+    /// (Re)creates the dog view at the current size.
+    private func buildDog() {
+        guard let panel else { return }
+        let dog = SpriteDog(scale: settings.dogScale)
+        dog.onClick = { [weak self] in self?.click() }
+        dog.onDrag = { [weak self] d in self?.drag(by: d) }
+        dog.onDragEnd = { [weak self] in self?.settings.customOrigin = self?.panel?.frame.origin }
+        dog.setCoat(settings.coat.color)
+        let bottomLeft = panel.frame.origin
+        panel.setContentSize(dog.frame.size)
+        panel.setFrameOrigin(bottomLeft)
+        panel.contentView = dog
+        self.dog = dog
+        if focus.isRunning { dog.showFocusBar(total: focus.duration, remaining: focus.remaining); updateFocusText() }
+    }
+
+    func applyScale() {
+        buildDog()
+        place()
+    }
+
+    // MARK: Focus sessions
+
+    private func sessionStarted(_ mode: FocusTimer.Mode, total: TimeInterval, remaining: TimeInterval) {
+        dog?.showFocusBar(total: total, remaining: remaining)
+        updateFocusText()
+        let minutes = Int((remaining / 60).rounded())
+        if mode == .focus {
+            dog?.say("Focus: \(minutes) min")
+            hud.show(icon: "timer", tint: [.orange, .pink], title: "Focus · \(minutes) min",
+                     message: "I'll keep watch. You've got this.",
+                     buttons: [.init(title: "Stop") { [weak self] in self?.focus.stop() },
+                               .init(title: "+5m") { [weak self] in self?.focus.extend(minutes: 5) }],
+                     dismissAfter: 4)
+        } else {
+            dog?.say("Break: \(minutes) min")
+        }
+        play("Tink")
+    }
+
+    private func sessionEnded(_ mode: FocusTimer.Mode, finished: Bool) {
+        dog?.hideFocusBar()
+        guard finished else { dog?.say("Stopped"); return }
+        wakeIfAsleep()
+        dog?.wag(times: 5)
+        play("Glass")
+        if mode == .focus {
+            dog?.say("Done! Break time 🐾", seconds: 5)
+            hud.show(icon: "cup.and.saucer.fill", tint: [.pink, .purple], title: "Nice work!",
+                     message: "Time for a break. Your eyes will appreciate it.",
+                     buttons: [.init(title: "Start \(settings.breakMinutes)-min break", prominent: true) { [weak self] in
+                                   guard let self else { return }
+                                   self.focus.start(minutes: self.settings.breakMinutes, mode: .rest) },
+                               .init(title: "+1m") { [weak self] in self?.focus.start(minutes: 1) },
+                               .init(title: "+5m") { [weak self] in self?.focus.start(minutes: 5) },
+                               .init(title: "+15m") { [weak self] in self?.focus.start(minutes: 15) }],
+                     dismissAfter: 20)
+        } else {
+            dog?.say("Back to it? 🐾", seconds: 4)
+            hud.show(icon: "sparkles", tint: [.blue, .purple], title: "Break's over",
+                     message: "Ready for another round?",
+                     buttons: [.init(title: "Start focus", prominent: true) { [weak self] in
+                                   guard let self else { return }
+                                   self.focus.start(minutes: self.settings.focusMinutes) },
+                               .init(title: "Not now") {}],
+                     dismissAfter: 15)
+        }
     }
 
     // MARK: Position
@@ -80,8 +130,10 @@ final class StageController: NSObject {
         }
         let visible = screen.visibleFrame
         let trashX = DockGeometry.trashCenterX(on: screen)
-        let x = min(max(trashX - SpriteDog.size.width / 2 - 26, visible.minX), visible.maxX - SpriteDog.canvas.width)
-        panel.setFrameOrigin(CGPoint(x: x - 20, y: visible.minY - SpriteDog.barArea - 4))
+        let size = dog?.size ?? SpriteDog.baseSize
+        let canvas = panel.frame.size
+        let x = min(max(trashX - size.width / 2 - 26, visible.minX), visible.maxX - canvas.width)
+        panel.setFrameOrigin(CGPoint(x: x - 20, y: visible.minY - (dog?.barArea ?? 26) - 4))
     }
 
     func resetPosition() {
