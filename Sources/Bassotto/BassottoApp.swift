@@ -5,10 +5,8 @@ struct BassottoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra("Bassotto", systemImage: "pawprint.fill") {
             MenuContent(stage: appDelegate.stage)
-        } label: {
-            Image(nsImage: MenuBarIcon.image)
         }
     }
 }
@@ -23,11 +21,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 private struct MenuContent: View {
-    let stage: StageController
+    @Bindable var stage: StageController
     @State private var opensAtLogin = LaunchAtLogin.isEnabled
 
     var body: some View {
-        Button("Go for a walk") { stage.goForAWalk() }
+        Picker("Coat", selection: $stage.coat) {
+            ForEach(Coat.allCases) { Text($0.name).tag($0) }
+        }
         Button(stage.isVisible ? "Put to bed" : "Wake up") { stage.toggleVisible() }
         Divider()
         Toggle("Open at login", isOn: $opensAtLogin)

@@ -1,14 +1,14 @@
 # Bassotto
 
-A dachshund who lives on your Mac. He rests on your Dock while you work, goes for a
-waddle around the screen when you step away, and hurries back the moment you return.
+A dachshund who lives on your Mac. He rests on your Dock near the Trash, blinks at you while
+you work, falls asleep when you step away, and says hi when you tap him.
 
 > Early work in progress.
 
 ## Principles
 
 - **Native only.** Swift, SwiftUI and AppKit, plus Apple frameworks. No third-party dependencies.
-- **Light.** A handful of shapes drawn by Core Animation. About 0.1% CPU while he rests, a couple of percent while he walks, ~25 MB.
+- **Light.** Hand-illustrated sprites (outline + recolourable fill) shown with Core Animation. About 0% CPU.
 - **Private.** Everything he notices stays on your Mac.
 - **No Xcode required.** Builds with the Command Line Tools and Swift Package Manager.
 
@@ -33,12 +33,12 @@ The `Personal/` folder is gitignored, so your content is never committed.
 
 ```
 Sources/Bassotto/        menu bar app
-  Stage/                 full-screen transparent stage and frame loop
-  Dog/                   Doxie (the drawing), Brain (rest / walk / sleep from your idle time), layer view
+  Stage/                 his spot on the Dock and his behaviour
+  Dog/                   SpriteDog (illustrated poses, coat colours)
   System/                launch at login
 Sources/BassottoWidget/  WidgetKit extension
 Support/                 Info.plists and entitlements
-scripts/AppIcon.swift    renders the app icon (make icon)
+Support/Sprites/         pose sprites: <pose>-line.png + <pose>-fill.png
 scripts/bundle.sh        builds, bundles and signs the .app (Apple Development cert if present, else ad-hoc)
 ```
 

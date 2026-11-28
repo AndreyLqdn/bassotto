@@ -8,12 +8,14 @@ build:
 run:
 	./scripts/bundle.sh --install
 
-# Regenerate Support/App/AppIcon.icns from the dog's line art.
+# Regenerate Support/App/AppIcon.icns from Support/App/AppIcon-source.png.
 icon:
-	mkdir -p .build/icon
-	swiftc -parse-as-library -o .build/icon/render scripts/AppIcon.swift Sources/Bassotto/Dog/Doxie.swift
-	.build/icon/render .build/icon/AppIcon.iconset
-	iconutil -c icns .build/icon/AppIcon.iconset -o Support/App/AppIcon.icns
+	mkdir -p .build/AppIcon.iconset
+	for s in 16 32 128 256 512; do \
+	  sips -z $$s $$s Support/App/AppIcon-source.png --out .build/AppIcon.iconset/icon_$${s}x$${s}.png >/dev/null; \
+	  sips -z $$((s*2)) $$((s*2)) Support/App/AppIcon-source.png --out .build/AppIcon.iconset/icon_$${s}x$${s}@2x.png >/dev/null; \
+	done
+	iconutil -c icns .build/AppIcon.iconset -o Support/App/AppIcon.icns
 
 clean:
 	rm -rf .build build
