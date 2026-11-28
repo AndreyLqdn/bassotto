@@ -1,7 +1,8 @@
 # Bassotto
 
-A dachshund who lives on your Mac. He rests on your Dock near the Trash, blinks at you while
-you work, falls asleep when you step away, and says hi when you tap him.
+A dachshund who lives on your Mac. He rests on your Dock near the Trash (or wherever you drag
+him), blinks and wags while you work, runs your focus sessions, counts your typing, and falls
+asleep when you step away.
 
 > Early work in progress.
 
@@ -34,7 +35,9 @@ The `Personal/` folder is gitignored, so your content is never committed.
 ```
 Sources/Bassotto/        menu bar app
   Stage/                 his spot on the Dock and his behaviour
-  Dog/                   SpriteDog (illustrated poses, coat colours)
+  Dog/                   SpriteDog (illustrated poses, coat colours, focus bar, bubble)
+  Model/                 settings, focus timer, typing stats (all local)
+  Dashboard/             native dashboard window (SwiftUI + Charts)
   System/                launch at login
 Sources/BassottoWidget/  WidgetKit extension
 Support/                 Info.plists and entitlements

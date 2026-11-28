@@ -2,22 +2,34 @@ import AppKit
 import QuartzCore
 
 /// The illustrated dog. Each pose is two images: a LINE layer (outline, eyes, nose) and a
-/// FILL mask. The fill is painted with the chosen coat colour, so one set of drawings
-/// works for every coat. Frame swaps, the hop and the Zzz are Core Animation: ~0% CPU.
+/// FILL mask painted with the coat colour, so one set of drawings works for every coat.
+/// Pose swaps, the hop, the wag, the Zzz and the focus bar are Core Animation: ~0% CPU.
 final class SpriteDog: NSView {
-    enum Pose: String, CaseIterable { case awake, blink, greet, asleep }
+    enum Pose: String, CaseIterable { case awake, blink, greet, asleep, tail }
 
     static let size = CGSize(width: 180, height: 72)       // points; sprites are 2× (360×144 px)
+    static let barArea: CGFloat = 12                       // room under him for the focus bar
+    static let canvas = CGSize(width: size.width + 40, height: size.height + barArea + 44)
 
-    var onBoop: () -> Void = {}
+    /// A click without dragging.
+    var onClick: () -> Void = {}
+    /// Dragging moves the whole window; called with the drag delta, then once when released.
+    var onDrag: (CGSize) -> Void = { _ in }
+    var onDragEnd: () -> Void = {}
 
     private let body = CALayer()
     private let fill = CALayer()
     private let fillMask = CALayer()
     private let line = CALayer()
+    private let barTrack = CALayer()
+    private let barFill = CALayer()
+    private let bubble = CALayer()
+    private let bubbleText = CATextLayer()
     private var images: [Pose: (line: CGImage, fill: CGImage)] = [:]
     private var zzz: [CATextLayer] = []
     private(set) var pose: Pose = .awake
+    private var dragStart: NSPoint?
+    private var dragged = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -26,14 +38,40 @@ final class SpriteDog: NSView {
         for pose in Pose.allCases {
             if let l = Self.image("\(pose.rawValue)-line"), let f = Self.image("\(pose.rawValue)-fill") { images[pose] = (l, f) }
         }
-        body.frame = CGRect(origin: CGPoint(x: (frame.width - Self.size.width) / 2, y: 0), size: Self.size)
+        body.bounds = CGRect(origin: .zero, size: Self.size)
         body.anchorPoint = CGPoint(x: 0.5, y: 0)
-        body.position = CGPoint(x: frame.width / 2, y: 0)
+        body.position = CGPoint(x: frame.width / 2, y: Self.barArea)
         for l in [fill, fillMask, line] { l.frame = CGRect(origin: .zero, size: Self.size); l.contentsGravity = .resizeAspect }
         fill.mask = fillMask
         body.addSublayer(fill)
         body.addSublayer(line)
         layer?.addSublayer(body)
+
+        // Focus bar: a soft track with a filling that empties as time passes.
+        let barWidth: CGFloat = 110
+        barTrack.frame = CGRect(x: (frame.width - barWidth) / 2, y: 2, width: barWidth, height: 6)
+        barTrack.cornerRadius = 3
+        barTrack.backgroundColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 0.18)
+        barFill.anchorPoint = .zero
+        barFill.frame = barTrack.bounds
+        barFill.cornerRadius = 3
+        barFill.backgroundColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 0.85)
+        barTrack.addSublayer(barFill)
+        barTrack.isHidden = true
+        layer?.addSublayer(barTrack)
+
+        // Speech bubble above his head.
+        bubble.backgroundColor = CGColor(gray: 1, alpha: 0.96)
+        bubble.borderColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 1)
+        bubble.borderWidth = 1.5
+        bubble.cornerRadius = 10
+        bubbleText.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        bubbleText.fontSize = 12
+        bubbleText.foregroundColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 1)
+        bubbleText.alignmentMode = .center
+        bubble.addSublayer(bubbleText)
+        bubble.opacity = 0
+        layer?.addSublayer(bubble)
         show(.awake)
     }
 
@@ -45,18 +83,43 @@ final class SpriteDog: NSView {
         return img.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
+    // MARK: Mouse: click vs drag
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { onBoop() }
 
     // Only the dog takes clicks; the empty space around him falls through.
     override func hitTest(_ point: NSPoint) -> NSView? {
         body.frame.insetBy(dx: 6, dy: 2).contains(convert(point, from: superview)) ? self : nil
     }
 
+    override func mouseDown(with event: NSEvent) {
+        dragStart = NSEvent.mouseLocation
+        dragged = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = dragStart else { return }
+        let now = NSEvent.mouseLocation
+        let delta = CGSize(width: now.x - start.x, height: now.y - start.y)
+        if !dragged, hypot(delta.width, delta.height) < 3 { return }
+        dragged = true
+        dragStart = now
+        onDrag(delta)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if dragged { onDragEnd() } else { onClick() }
+        dragStart = nil
+    }
+
+    override func resetCursorRects() { addCursorRect(body.frame, cursor: .openHand) }
+
+    // MARK: Appearance
+
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let s = window?.backingScaleFactor ?? 2
-        [body, fill, fillMask, line].forEach { $0.contentsScale = s }
+        [body, fill, fillMask, line, barTrack, barFill, bubble, bubbleText].forEach { $0.contentsScale = s }
         zzz.forEach { $0.contentsScale = s }
     }
 
@@ -79,12 +142,23 @@ final class SpriteDog: NSView {
 
     func hop() {
         let jump = CASpringAnimation(keyPath: "position.y")
-        jump.fromValue = 10
-        jump.toValue = 0
+        jump.fromValue = Self.barArea + 10
+        jump.toValue = Self.barArea
         jump.damping = 9
         jump.initialVelocity = 2
         jump.duration = jump.settlingDuration
         body.add(jump, forKey: "hop")
+    }
+
+    /// A few quick swishes of the tail (only while he's awake and still).
+    func wag(times: Int = 3, then restore: Pose = .awake) {
+        guard images[.tail] != nil else { return }
+        for i in 0..<(times * 2) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.17 * Double(i)) { [weak self] in
+                guard let self, self.pose == .awake || self.pose == .tail else { return }
+                self.show(i % 2 == 0 ? .tail : restore)
+            }
+        }
     }
 
     /// Slow breathing while he sleeps: a tiny stretch anchored at the Dock.
@@ -98,6 +172,50 @@ final class SpriteDog: NSView {
         } else {
             body.removeAnimation(forKey: "breathe")
         }
+    }
+
+    // MARK: Focus bar
+
+    /// Shows the bar full and lets Core Animation empty it over `remaining` seconds.
+    func showFocusBar(total: TimeInterval, remaining: TimeInterval) {
+        barTrack.isHidden = false
+        let full = barTrack.bounds.width
+        let start = full * CGFloat(remaining / max(total, 1))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        barFill.bounds.size.width = 0
+        CATransaction.commit()
+        let drain = CABasicAnimation(keyPath: "bounds.size.width")
+        drain.fromValue = start
+        drain.toValue = 0
+        drain.duration = remaining
+        drain.timingFunction = CAMediaTimingFunction(name: .linear)
+        barFill.add(drain, forKey: "drain")
+    }
+
+    func hideFocusBar() {
+        barFill.removeAnimation(forKey: "drain")
+        barTrack.isHidden = true
+    }
+
+    // MARK: Bubble
+
+    /// A short message above his head, fading out after `seconds`.
+    func say(_ text: String, seconds: TimeInterval = 2.5) {
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let width = (text as NSString).size(withAttributes: [.font: font]).width + 18
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bubble.frame = CGRect(x: body.frame.minX + 40 - width / 2 + 20, y: body.frame.maxY + 4, width: width, height: 22)
+        bubbleText.string = text
+        bubbleText.frame = CGRect(x: 0, y: 3, width: width, height: 16)
+        CATransaction.commit()
+        bubble.removeAllAnimations()
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [0, 1, 1, 0]
+        fade.keyTimes = [0, 0.08, 0.85, 1]
+        fade.duration = seconds
+        bubble.add(fade, forKey: "say")
     }
 
     /// Zs drifting up from his head while he sleeps.
@@ -136,7 +254,7 @@ final class SpriteDog: NSView {
     }
 }
 
-/// Coat colours for the fill layer. Customisation lives in the menu for now.
+/// Coat colours for the fill layer.
 enum Coat: String, CaseIterable, Identifiable {
     case cream, red, chocolate, black, dapple
     var id: String { rawValue }

@@ -1,0 +1,42 @@
+import AppKit
+import Observation
+
+/// What happens when she clicks the dog.
+enum ClickAction: String, CaseIterable, Identifiable {
+    case greet, focus, dashboard
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .greet: "Say hi"
+        case .focus: "Start / stop a focus session"
+        case .dashboard: "Open the dashboard"
+        }
+    }
+}
+
+/// Preferences, saved in UserDefaults. Everything stays on this Mac.
+@MainActor
+@Observable
+final class AppSettings {
+    private let defaults = UserDefaults.standard
+
+    var coat: Coat { didSet { defaults.set(coat.rawValue, forKey: "coat") } }
+    var clickAction: ClickAction { didSet { defaults.set(clickAction.rawValue, forKey: "clickAction") } }
+    var focusMinutes: Int { didSet { defaults.set(focusMinutes, forKey: "focusMinutes") } }
+    /// Where she dragged him (window origin, screen points). nil = his spot on the Dock by the Trash.
+    var customOrigin: CGPoint? {
+        didSet {
+            if let p = customOrigin { defaults.set([p.x, p.y], forKey: "customOrigin") } else { defaults.removeObject(forKey: "customOrigin") }
+        }
+    }
+
+    init() {
+        coat = Coat(rawValue: defaults.string(forKey: "coat") ?? "") ?? .cream
+        clickAction = ClickAction(rawValue: defaults.string(forKey: "clickAction") ?? "") ?? .greet
+        let minutes = defaults.integer(forKey: "focusMinutes")
+        focusMinutes = minutes > 0 ? minutes : 25
+        if let xy = defaults.array(forKey: "customOrigin") as? [Double], xy.count == 2 {
+            customOrigin = CGPoint(x: xy[0], y: xy[1])
+        }
+    }
+}

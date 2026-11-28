@@ -6,30 +6,40 @@ struct BassottoApp: App {
 
     var body: some Scene {
         MenuBarExtra("Bassotto", systemImage: "pawprint.fill") {
-            MenuContent(stage: appDelegate.stage)
+            MenuContent(app: appDelegate)
         }
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let stage = StageController()
+    let settings = AppSettings()
+    let focus = FocusTimer()
+    let stats = TypingStats()
+    lazy var stage = StageController(settings: settings, focus: focus)
+    lazy var dashboard = DashboardWindow { [unowned self] in
+        DashboardView(settings: settings, focus: focus, stats: stats, stage: stage)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        stage.openDashboard = { [unowned self] in dashboard.show() }
         stage.start()
+        stats.start()
     }
 }
 
 private struct MenuContent: View {
-    @Bindable var stage: StageController
+    let app: AppDelegate
     @State private var opensAtLogin = LaunchAtLogin.isEnabled
 
     var body: some View {
-        Picker("Coat", selection: $stage.coat) {
-            ForEach(Coat.allCases) { Text($0.name).tag($0) }
+        Button("Open Dashboard…") { app.dashboard.show() }
+            .keyboardShortcut(",")
+        Button(app.focus.isRunning ? "Stop focus session" : "Start focus (\(app.settings.focusMinutes) min)") {
+            app.focus.toggle(minutes: app.settings.focusMinutes)
         }
-        Button(stage.isVisible ? "Put to bed" : "Wake up") { stage.toggleVisible() }
         Divider()
+        Button(app.stage.isVisible ? "Put to bed" : "Wake up") { app.stage.toggleVisible() }
         Toggle("Open at login", isOn: $opensAtLogin)
             .onChange(of: opensAtLogin) { _, enabled in
                 opensAtLogin = LaunchAtLogin.set(enabled)
