@@ -5,10 +5,10 @@ import QuartzCore
 /// FILL mask painted with the coat colour, so one set of drawings works for every coat.
 /// Pose swaps, the hop, the wag, the Zzz and the focus bar are Core Animation: ~0% CPU.
 final class SpriteDog: NSView {
-    enum Pose: String, CaseIterable { case awake, blink, greet, asleep, tail }
+    enum Pose: String, CaseIterable { case awake, blink, asleep, tail, typeLeft = "type-left", typeRight = "type-right" }
 
     static let size = CGSize(width: 180, height: 72)       // points; sprites are 2× (360×144 px)
-    static let barArea: CGFloat = 12                       // room under him for the focus bar
+    static let barArea: CGFloat = 20                       // room under him for the focus bar
     static let canvas = CGSize(width: size.width + 40, height: size.height + barArea + 44)
 
     /// A click without dragging.
@@ -23,6 +23,7 @@ final class SpriteDog: NSView {
     private let line = CALayer()
     private let barTrack = CALayer()
     private let barFill = CALayer()
+    private let barText = CATextLayer()
     private let bubble = CALayer()
     private let bubbleText = CATextLayer()
     private var images: [Pose: (line: CGImage, fill: CGImage)] = [:]
@@ -47,16 +48,25 @@ final class SpriteDog: NSView {
         body.addSublayer(line)
         layer?.addSublayer(body)
 
-        // Focus bar: a soft track with a filling that empties as time passes.
-        let barWidth: CGFloat = 110
-        barTrack.frame = CGRect(x: (frame.width - barWidth) / 2, y: 2, width: barWidth, height: 6)
-        barTrack.cornerRadius = 3
-        barTrack.backgroundColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 0.18)
+        // Focus bar: a pill as wide as the dog, the time left written inside, the filling
+        // emptying as time passes.
+        let barWidth = Self.size.width - 16
+        barTrack.frame = CGRect(x: (frame.width - barWidth) / 2, y: 2, width: barWidth, height: 16)
+        barTrack.cornerRadius = 8
+        barTrack.backgroundColor = CGColor(gray: 1, alpha: 0.92)
+        barTrack.borderColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 1)
+        barTrack.borderWidth = 1.5
+        barTrack.masksToBounds = true
         barFill.anchorPoint = .zero
         barFill.frame = barTrack.bounds
-        barFill.cornerRadius = 3
-        barFill.backgroundColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 0.85)
+        barFill.backgroundColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 0.22)
         barTrack.addSublayer(barFill)
+        barText.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold)
+        barText.fontSize = 10.5
+        barText.foregroundColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 1)
+        barText.alignmentMode = .center
+        barText.frame = CGRect(x: 0, y: 1.5, width: barWidth, height: 13)
+        barTrack.addSublayer(barText)
         barTrack.isHidden = true
         layer?.addSublayer(barTrack)
 
@@ -119,7 +129,7 @@ final class SpriteDog: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let s = window?.backingScaleFactor ?? 2
-        [body, fill, fillMask, line, barTrack, barFill, bubble, bubbleText].forEach { $0.contentsScale = s }
+        [body, fill, fillMask, line, barTrack, barFill, barText, bubble, bubbleText].forEach { $0.contentsScale = s }
         zzz.forEach { $0.contentsScale = s }
     }
 
@@ -191,6 +201,14 @@ final class SpriteDog: NSView {
         drain.duration = remaining
         drain.timingFunction = CAMediaTimingFunction(name: .linear)
         barFill.add(drain, forKey: "drain")
+    }
+
+    /// The time left, written inside the bar ("24:12").
+    func setFocusText(_ text: String) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        barText.string = text
+        CATransaction.commit()
     }
 
     func hideFocusBar() {

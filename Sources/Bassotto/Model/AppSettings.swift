@@ -7,7 +7,7 @@ enum ClickAction: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .greet: "Say hi"
+        case .greet: "Say hi (he wags his tail)"
         case .focus: "Start / stop a focus session"
         case .dashboard: "Open the dashboard"
         }
@@ -23,6 +23,7 @@ final class AppSettings {
     var coat: Coat { didSet { defaults.set(coat.rawValue, forKey: "coat") } }
     var clickAction: ClickAction { didSet { defaults.set(clickAction.rawValue, forKey: "clickAction") } }
     var focusMinutes: Int { didSet { defaults.set(focusMinutes, forKey: "focusMinutes") } }
+    var soundsOn: Bool { didSet { defaults.set(soundsOn, forKey: "soundsOn") } }
     /// Where she dragged him (window origin, screen points). nil = his spot on the Dock by the Trash.
     var customOrigin: CGPoint? {
         didSet {
@@ -35,6 +36,7 @@ final class AppSettings {
         clickAction = ClickAction(rawValue: defaults.string(forKey: "clickAction") ?? "") ?? .greet
         let minutes = defaults.integer(forKey: "focusMinutes")
         focusMinutes = minutes > 0 ? minutes : 25
+        soundsOn = defaults.object(forKey: "soundsOn") as? Bool ?? true
         if let xy = defaults.array(forKey: "customOrigin") as? [Double], xy.count == 2 {
             customOrigin = CGPoint(x: xy[0], y: xy[1])
         }

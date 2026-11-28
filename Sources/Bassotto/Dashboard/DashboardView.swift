@@ -85,6 +85,7 @@ private struct DogPane: View {
 
             Section {
                 Toggle("Show him on screen", isOn: Binding(get: { stage.isVisible }, set: { _ in stage.toggleVisible() }))
+                Toggle("Sounds", isOn: $settings.soundsOn)
             }
         }
         .formStyle(.grouped)
