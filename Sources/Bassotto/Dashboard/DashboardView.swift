@@ -8,18 +8,19 @@ struct DashboardView: View {
     @Bindable var nav: DashboardNav
 
     enum Section: String, CaseIterable, Identifiable {
-        case today, onething, dog, focus, messages, stats, settings
+        case today, onething, dog, focus, messages, forPartner, stats, settings
         var id: String { rawValue }
         var title: String {
             switch self {
             case .today: "Today"; case .onething: "One Thing"; case .dog: "Your dog"; case .focus: "Focus"
-            case .messages: "Messages"; case .stats: "Typing stats"; case .settings: "Settings"
+            case .messages: "Messages"; case .forPartner: "For your person"; case .stats: "Typing stats"; case .settings: "Settings"
             }
         }
         var icon: String {
             switch self {
             case .today: "sun.horizon.fill"; case .onething: "1.circle.fill"; case .dog: "pawprint.fill"; case .focus: "timer"
-            case .messages: "bubble.left.and.bubble.right.fill"; case .stats: "chart.bar.fill"; case .settings: "gearshape.fill"
+            case .messages: "bubble.left.and.bubble.right.fill"; case .forPartner: "heart.text.square.fill"
+            case .stats: "chart.bar.fill"; case .settings: "gearshape.fill"
             }
         }
     }
@@ -32,7 +33,7 @@ struct DashboardView: View {
     var body: some View {
         NavigationSplitView {
             List(Section.allCases, selection: $nav.section) { s in
-                Label(s.title, systemImage: s.icon)
+                Label(s == .forPartner ? "For \(app.messenger.partnerName ?? "your person")" : s.title, systemImage: s.icon)
                     .badge(s == .messages ? app.messenger.unreadCount : 0)
                     .tag(s)
             }
@@ -52,6 +53,7 @@ struct DashboardView: View {
                                  if on { app.location.requestAndStart() }
                              }))
                     .onAppear { app.clearMessageBadges() }
+            case .forPartner: ForPartnerPane(store: app.personal, messenger: app.messenger)
             case .stats: StatsPane(stats: app.stats)
             case .settings: SettingsPane(app: app, settings: app.settings, companion: app.companion)
             }

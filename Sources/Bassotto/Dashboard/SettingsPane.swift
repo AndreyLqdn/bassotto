@@ -16,6 +16,8 @@ struct SettingsPane: View {
                 Picker("Motion", selection: $settings.motion) {
                     ForEach(MotionPreference.allCases) { Text($0.label).tag($0) }
                 }
+                Toggle("One Thing in the menu bar", isOn: $settings.oneThingInMenuBar)
+                    .help("Next to the paw. If your menu bar is full, macOS may hide the paw.")
                 Toggle("Open at login", isOn: $opensAtLogin)
                     .onChange(of: opensAtLogin) { _, on in opensAtLogin = LaunchAtLogin.set(on) }
             }
@@ -110,6 +112,27 @@ struct SettingsPane: View {
                 LabeledContent("Quick thought or one thing", value: "⌃⌥Space")
                 LabeledContent("Quick menu", value: "Click him")
                 LabeledContent("Start or stop focus", value: "Double-click him")
+            }
+
+            Section("Updates") {
+                let updater = app.updater
+                LabeledContent("Version", value: updater.currentVersion)
+                if let release = updater.available {
+                    LabeledContent("Available", value: release.version)
+                    if let progress = updater.progress {
+                        ProgressView(value: progress)
+                    }
+                    Button(updater.isInstalling ? "Updating…" : "Update and relaunch") {
+                        Task { await updater.install() }
+                    }
+                    .disabled(updater.isInstalling)
+                } else {
+                    Button(updater.isChecking ? "Checking…" : "Check for updates") { Task { await updater.check() } }
+                        .disabled(updater.isChecking)
+                }
+                if let error = updater.lastError {
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
             }
 
             Section {

@@ -82,6 +82,9 @@ final class AppSettings {
     var meetingHeadsUp: Bool { didSet { defaults.set(meetingHeadsUp, forKey: "meetingHeadsUp") } }
     /// Show today's one thing in a little pill under him.
     var showOneThing: Bool { didSet { defaults.set(showOneThing, forKey: "showOneThing") } }
+    /// Also write it next to the paw in the menu bar (off by default: on a crowded menu bar
+    /// next to the notch, macOS hides items that are too wide).
+    var oneThingInMenuBar: Bool { didSet { defaults.set(oneThingInMenuBar, forKey: "oneThingInMenuBar") } }
     var meetingLeadMinutes: Int { didSet { defaults.set(meetingLeadMinutes, forKey: "meetingLeadMinutes") } }
     /// Share an approximate location with her person (for the distance between you).
     var shareLocation: Bool { didSet { defaults.set(shareLocation, forKey: "shareLocation") } }
@@ -120,6 +123,7 @@ final class AppSettings {
         quietDuringCalls = defaults.object(forKey: "quietDuringCalls") as? Bool ?? true
         meetingHeadsUp = defaults.object(forKey: "meetingHeadsUp") as? Bool ?? false
         showOneThing = defaults.object(forKey: "showOneThing") as? Bool ?? true
+        oneThingInMenuBar = defaults.object(forKey: "oneThingInMenuBar") as? Bool ?? false
         meetingLeadMinutes = Self.int(defaults, "meetingLeadMinutes", 5)
         shareLocation = defaults.object(forKey: "shareLocation") as? Bool ?? true
         let scale = defaults.double(forKey: "dogScale")

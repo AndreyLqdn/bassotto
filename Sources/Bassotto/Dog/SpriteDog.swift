@@ -8,6 +8,8 @@ import QuartzCore
 final class SpriteDog: NSView {
     enum Pose: String, CaseIterable { case awake, blink, asleep, tail, typeLeft = "type-left", typeRight = "type-right", tired, yawn
         case tiredTypeLeft = "tired-type-left", tiredTypeRight = "tired-type-right", tiredTail = "tired-tail"
+        /// A little sad (he knows it's bedtime).
+        case sad
     }
 
     /// His face for the moment. When tired, every pose keeps the sleepy face (typing, wagging…).
@@ -15,7 +17,7 @@ final class SpriteDog: NSView {
 
     /// Size at scale 1 (points). Sprites are 720×288 px, sharp up to scale 2 on Retina.
     static let baseSize = CGSize(width: 180, height: 94)
-    static let barHeight: CGFloat = 22
+    static let barHeight: CGFloat = 24
 
     static func canvas(scale: CGFloat) -> CGSize {
         CGSize(width: baseSize.width * scale + 40, height: baseSize.height * scale + barHeight + 8 + 44)
@@ -69,7 +71,11 @@ final class SpriteDog: NSView {
     private let barFill = CALayer()
     private let ringTrack = CAShapeLayer()
     private let ring = CAShapeLayer()
-    private let barText = CATextLayer()
+    /// The badge's text and icon are real AppKit views (system font, label colours, SF Symbols)
+    /// so they line up exactly like Apple's own badges.
+    private let barLabel = NSTextField(labelWithString: "")
+    private let barIcon = NSImageView()
+    private var barString = ""
     private let bubble = CALayer()
     private let bubbleText = CATextLayer()
     private var images: [Pose: (line: CGImage, fill: CGImage)] = [:]
@@ -195,7 +201,6 @@ final class SpriteDog: NSView {
     /// System label colours inside the glass, resolved for the current appearance.
     private func applyGlassColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            barText.foregroundColor = NSColor.labelColor.cgColor
             bubbleText.foregroundColor = NSColor.labelColor.cgColor
             ringTrack.strokeColor = NSColor.quaternaryLabelColor.cgColor
             for glass in [barGlass, bubbleGlass] { glass.layer?.borderColor = NSColor.separatorColor.cgColor }
@@ -228,7 +233,7 @@ final class SpriteDog: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let s = window?.backingScaleFactor ?? 2
-        [body, fill, fillMask, line, accessory, thought, polaroid, polaroidPhoto, muzzle, muzzleFill, muzzleFillMask, muzzleLine, bar, barFill, ringTrack, ring, barText, bubble, bubbleText].forEach { $0.contentsScale = s }
+        [body, fill, fillMask, line, accessory, thought, polaroid, polaroidPhoto, muzzle, muzzleFill, muzzleFillMask, muzzleLine, bar, barFill, ringTrack, ring, bubble, bubbleText].forEach { $0.contentsScale = s }
         zzz.forEach { $0.contentsScale = s }
     }
 
@@ -245,6 +250,119 @@ final class SpriteDog: NSView {
         muzzleFillMask.contents = img.fill
         accessory.isHidden = accessory.contents == nil || pose == .asleep
         CATransaction.commit()
+    }
+
+    private var hiddenBefore: (thought: Bool, polaroid: Bool) = (true, true)
+
+    /// Hides him (and what he's holding) for the poof, or brings him back.
+    func setTucked(_ tucked: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if tucked {
+            hiddenBefore = (thought.isHidden, polaroid.isHidden)
+            body.isHidden = true
+            thought.isHidden = true
+            setBarVisible(false)
+            bubbleGlass.layer?.removeAllAnimations()
+        } else {
+            body.isHidden = false
+            thought.isHidden = hiddenBefore.thought
+        }
+        CATransaction.commit()
+    }
+
+    /// POOF! A cartoon smoke cloud in his line-art style (white puffs, charcoal outline,
+    /// a few speed lines). At its fullest he vanishes (or appears), then it swells and
+    /// dissolves. `done` runs when the cloud is gone (~0.75 s).
+    func poof(appearing: Bool, done: @escaping @MainActor () -> Void) {
+        let k = min(scale, 1.4)
+        let center = CGPoint(x: body.frame.midX, y: body.frame.minY + size.height * 0.42)
+        let cloud = CALayer()
+        cloud.frame = bounds
+        layer?.addSublayer(cloud)
+
+        // Puffs spread over his whole body: (x offset, y offset, radius), in points at scale 1.
+        let puffs: [(CGFloat, CGFloat, CGFloat)] = [
+            (-72, -6, 17), (-50, 12, 20), (-28, -10, 22), (-4, 14, 23), (20, -8, 22), (44, 12, 20),
+            (66, -4, 18), (-60, -20, 13), (-12, -24, 15), (34, -22, 14), (80, 10, 12), (-82, 10, 11),
+            (0, 30, 16), (-36, 30, 13), (40, 30, 13),
+        ]
+        let start = CACurrentMediaTime()
+        for (i, (dx, dy, r)) in puffs.enumerated() {
+            let radius = r * k
+            let puff = CAShapeLayer()
+            puff.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
+            puff.position = CGPoint(x: center.x + dx * k * (size.width / 180 / k), y: center.y + dy * k)
+            puff.path = CGPath(ellipseIn: puff.bounds.insetBy(dx: 1, dy: 1), transform: nil)
+            puff.fillColor = CGColor(gray: 1, alpha: 1)
+            puff.strokeColor = Self.ink
+            puff.lineWidth = 1.8
+            puff.transform = CATransform3DMakeScale(0.01, 0.01, 1)
+            cloud.addSublayer(puff)
+
+            let delay = Double(i % 5) * 0.025
+            let grow = CASpringAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.01; grow.toValue = 1
+            grow.damping = 11; grow.initialVelocity = 8
+            grow.duration = 0.32
+            grow.beginTime = start + delay
+            grow.fillMode = .both
+            grow.isRemovedOnCompletion = false
+
+            let away = CAAnimationGroup()
+            let swell = CABasicAnimation(keyPath: "transform.scale")
+            swell.fromValue = 1; swell.toValue = 1.45
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1; fade.toValue = 0
+            let drift = CABasicAnimation(keyPath: "position")
+            drift.fromValue = NSValue(point: puff.position)
+            drift.toValue = NSValue(point: CGPoint(x: puff.position.x + dx * 0.25 * k, y: puff.position.y + 10 * k + abs(dy) * 0.2 * k))
+            away.animations = [swell, fade, drift]
+            away.duration = 0.4
+            away.beginTime = start + 0.34 + delay
+            away.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            away.fillMode = .forwards
+            away.isRemovedOnCompletion = false
+
+            puff.add(grow, forKey: "grow")
+            puff.add(away, forKey: "away")
+        }
+
+        // Speed lines bursting out (very cartoon).
+        for i in 0..<10 {
+            let angle = CGFloat(i) / 10 * 2 * .pi + 0.2
+            let inner = CGPoint(x: center.x + cos(angle) * 62 * k * 1.3, y: center.y + sin(angle) * 34 * k)
+            let outer = CGPoint(x: center.x + cos(angle) * 80 * k * 1.3, y: center.y + sin(angle) * 48 * k)
+            let line = CAShapeLayer()
+            let path = CGMutablePath()
+            path.move(to: inner); path.addLine(to: outer)
+            line.path = path
+            line.strokeColor = Self.ink
+            line.lineWidth = 2
+            line.lineCap = .round
+            line.opacity = 0
+            cloud.addSublayer(line)
+            let flash = CAKeyframeAnimation(keyPath: "opacity")
+            flash.values = [0, 1, 1, 0]
+            flash.keyTimes = [0, 0.2, 0.6, 1]
+            flash.duration = 0.4
+            flash.beginTime = start + 0.08
+            let draw = CABasicAnimation(keyPath: "strokeStart")
+            draw.fromValue = 0; draw.toValue = 0.9
+            draw.duration = 0.4
+            draw.beginTime = start + 0.08
+            line.add(flash, forKey: "flash")
+            line.add(draw, forKey: "draw")
+        }
+
+        // At the cloud's fullest: gone (or here).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.setTucked(!appearing)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            cloud.removeFromSuperlayer()
+            done()
+        }
     }
 
     /// The frame actually drawn for a pose in the current mood.
@@ -314,8 +432,8 @@ final class SpriteDog: NSView {
         bar.addSublayer(barFill)
 
         // Ring ("deloading" clock) at the left of the pill.
-        let d: CGFloat = h - 8
-        let ringRect = CGRect(x: 6, y: 4, width: d, height: d)
+        let d: CGFloat = 15
+        let ringRect = CGRect(x: 9, y: ((h - d) / 2).rounded(), width: d, height: d)
         let path = CGPath(ellipseIn: CGRect(origin: .zero, size: ringRect.size).insetBy(dx: 1.2, dy: 1.2), transform: nil)
         for r in [ringTrack, ring] {
             r.frame = ringRect
@@ -330,31 +448,48 @@ final class SpriteDog: NSView {
         bar.addSublayer(ringTrack)
         bar.addSublayer(ring)
 
-        barText.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-        barText.truncationMode = .end
-        barText.fontSize = 11.5
-        barText.alignmentMode = .center
-        barText.frame = CGRect(x: 0, y: (h - 15) / 2, width: width, height: 15)
-        bar.addSublayer(barText)
+        barLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        barLabel.textColor = .labelColor
+        barLabel.lineBreakMode = .byTruncatingTail
+        barLabel.maximumNumberOfLines = 1
+        barLabel.cell?.truncatesLastVisibleLine = true
+        barGlass.addSubview(barLabel)
+        barIcon.imageScaling = .scaleProportionallyDown
+        barIcon.contentTintColor = .systemOrange
+        barGlass.addSubview(barIcon)
         applyGlassColors()
     }
 
     /// Sizes the pill to its text (between a minimum and the window width).
-    private func layoutBar(text: String, ring showRing: Bool) {
+    /// Lays the badge out like Apple's: [ring or SF Symbol] 5 pt [text], 10 pt side padding,
+    /// everything centred on the pill's height.
+    private func layoutBar(text: String, icon: String? = nil, ring showRing: Bool) {
         let h = Self.barHeight
-        let font = barText.font as! NSFont
-        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
-        let lead: CGFloat = showRing ? h + 1 : 12
+        let font = barLabel.font ?? .systemFont(ofSize: 12, weight: .medium)
+        let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let iconSize: CGFloat = 14
+        let lead: CGFloat = showRing ? 9 + 15 + 6 : (icon != nil ? 10 + iconSize + 5 : 12)
         let canvasWidth = bounds.width
-        let width = min(max(showRing ? 120 : 60, lead + textWidth + 14), canvasWidth - 8)
+        // + the label's own few points of inset, so the text is never clipped.
+        let width = min(max(showRing ? 110 : 60, lead + textWidth + 8 + 12), canvasWidth - 8)
+        barString = text
+        barLabel.stringValue = text
+        let labelHeight = barLabel.intrinsicContentSize.height
+        if !showRing, let icon,
+           let image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?
+               .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold)) {
+            barIcon.image = image
+            barIcon.isHidden = false
+        } else {
+            barIcon.isHidden = true
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         barGlass.frame = CGRect(x: ((canvasWidth - width) / 2).rounded(), y: pillY, width: width, height: h)
         barHost.frame = barGlass.bounds
         bar.frame = barHost.bounds
-        barText.frame = CGRect(x: lead, y: (h - 15) / 2, width: width - lead - 10, height: 15)
-        barText.alignmentMode = showRing ? .left : .center
-        barText.string = text
+        barIcon.frame = CGRect(x: 10, y: ((h - iconSize) / 2).rounded(), width: iconSize, height: iconSize)
+        barLabel.frame = CGRect(x: lead - 2, y: ((h - labelHeight) / 2).rounded(), width: width - lead - 8, height: labelHeight)
         ringTrack.isHidden = !showRing
         ring.isHidden = !showRing
         barFill.isHidden = !showRing
@@ -363,16 +498,16 @@ final class SpriteDog: NSView {
     }
 
     /// A small pill with today's one thing, when no timer is running.
-    func showNotePill(_ text: String) {
+    func showNotePill(_ text: String, icon: String = "star.fill") {
         barFill.removeAnimation(forKey: "drain")
         ring.removeAnimation(forKey: "unwind")
-        layoutBar(text: text, ring: false)
+        layoutBar(text: text, icon: icon, ring: false)
         setBarVisible(true)
     }
 
     /// Shows the bar and lets Core Animation empty the fill and the ring over `remaining` seconds.
     func showFocusBar(total: TimeInterval, remaining: TimeInterval) {
-        layoutBar(text: (barText.string as? String) ?? "", ring: true)
+        layoutBar(text: barString, ring: true)
         setBarVisible(true)
         let fraction = CGFloat(remaining / max(total, 1))
         CATransaction.begin()
@@ -399,7 +534,7 @@ final class SpriteDog: NSView {
 
     /// The time left (and her one thing), written inside the bar ("24:12 · Finish the deck").
     func setFocusText(_ text: String) {
-        guard (barText.string as? String) != text else { return }
+        guard barString != text || !barIcon.isHidden else { return }
         let oldWidth = barGlass.frame.width
         let drain = barFill.animation(forKey: "drain")
         layoutBar(text: text, ring: true)

@@ -1,8 +1,8 @@
 import AppKit
 
 /// The borderless, transparent window the dog lives in. It sits just above the Dock's
-/// level, follows you to every Space, never steals focus, and is left out of screen
-/// sharing and screenshots so he never shows up in her calls or presentations.
+/// level, follows you to every Space and never steals focus. He shows up in screenshots;
+/// during calls the stage hides him from screen capture (see `setCaptureHidden`).
 final class StagePanel: NSPanel {
     init(size: CGSize) {
         super.init(
@@ -19,7 +19,7 @@ final class StagePanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
-        sharingType = .none
+        sharingType = .readOnly
     }
 
     override var canBecomeKey: Bool { false }
