@@ -724,7 +724,7 @@ enum Coat: String, CaseIterable, Identifiable {
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.setFillColor(CGColor(srgbRed: 0.84, green: 0.78, blue: 0.71, alpha: 1))
+        ctx.setFillColor(CGColor(srgbRed: 0.80, green: 0.72, blue: 0.65, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         var seed: UInt64 = 0xBA55_0770
         func rnd() -> CGFloat {
@@ -744,14 +744,12 @@ enum Coat: String, CaseIterable, Identifiable {
                 }
             }
         }
-        patch(CGColor(srgbRed: 0.55, green: 0.42, blue: 0.33, alpha: 0.55), count: 26, radius: 10...30)  // soft brown
-        patch(CGColor(srgbRed: 0.40, green: 0.29, blue: 0.22, alpha: 0.85), count: 34, radius: 5...16)   // chocolate
-        patch(CGColor(srgbRed: 0.31, green: 0.23, blue: 0.18, alpha: 0.9), count: 22, radius: 2.5...7)   // small dark dots
-        patch(CGColor(srgbRed: 0.93, green: 0.89, blue: 0.84, alpha: 0.7), count: 14, radius: 4...10)    // light flecks
+        patch(CGColor(srgbRed: 0.46, green: 0.35, blue: 0.28, alpha: 0.8), count: 24, radius: 4...10)   // spots
+        patch(CGColor(srgbRed: 0.42, green: 0.32, blue: 0.26, alpha: 0.75), count: 14, radius: 1.5...3.5) // freckles
         guard let sharp = ctx.makeImage() else { return nil }
         // Soften the edges a little, like fur.
         let input = CIImage(cgImage: sharp)
-        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: 1.6).cropped(to: input.extent)
+        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: 1.4).cropped(to: input.extent)
         return CIContext().createCGImage(blurred, from: input.extent) ?? sharp
     }()
 

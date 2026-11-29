@@ -22,17 +22,19 @@ struct OverviewPane: View {
             VStack(alignment: .leading, spacing: 16) {
                 header
 
-                HStack(alignment: .top, spacing: 12) {
-                    if let together = personal.togetherText, let days = personal.daysTogether {
-                        card("Together", together, "heart.fill", caption: "\(days.formatted()) days")
+                // Two even rows: the two of you, then her day.
+                Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                    GridRow {
+                        card("Together", personal.togetherText ?? "—", "heart.fill", tint: .pink,
+                             caption: personal.daysTogether.map { "\($0.formatted()) days" } ?? "Add your date in Personal.json")
+                        card("Distance", distanceValue, "location.fill", tint: .blue, caption: distanceCaption)
                     }
-                    if let km = distanceKm {
-                        card("Apart", km < 1 ? "Together!" : "\(Int(km.rounded()).formatted()) km", "location.fill",
-                             caption: partnerName.map { "from \($0)" })
+                    GridRow {
+                        card("Focus today", "\(focus.completedToday)", "timer", tint: .orange,
+                             caption: focus.breaksToday == 1 ? "1 break" : "\(focus.breaksToday) breaks")
+                        card("Keys today", stats.todayTotal.formatted(), "keyboard", tint: .gray,
+                             caption: "Counted on this Mac only")
                     }
-                    card("Focus today", "\(focus.completedToday)", "timer",
-                         caption: focus.breaksToday == 1 ? "1 break" : "\(focus.breaksToday) breaks")
-                    card("Keys today", stats.todayTotal.formatted(), "keyboard", caption: nil)
                 }
 
                 GroupBox("Your one thing") {
@@ -109,16 +111,36 @@ struct OverviewPane: View {
         }
     }
 
-    private func card(_ title: String, _ value: String, _ icon: String, caption: String?) -> some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 4) {
-                Label(title, systemImage: icon).font(.subheadline).foregroundStyle(.secondary)
-                Text(value).font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                Text(caption ?? " ").font(.caption).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private var distanceValue: String {
+        guard let km = distanceKm else { return "—" }
+        return km < 1 ? "Together!" : "\(Int(km.rounded()).formatted()) km"
+    }
+
+    private var distanceCaption: String {
+        if distanceKm != nil { return partnerName.map { "apart from \($0)" } ?? "apart" }
+        return partnerName == nil ? "Pair in Messages to see it" : "Waiting for their location"
+    }
+
+    /// One stat card: same height, same type sizes, in every slot.
+    private func card(_ title: String, _ value: String, _ icon: String, tint: Color, caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .labelStyle(TintedIconLabel(tint: tint))
+            Text(value)
+                .font(.system(size: 24, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
+        .frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+        .padding(14)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     static func greeting(now: Date = .now, dog: String = "") -> String {
@@ -127,6 +149,17 @@ struct OverviewPane: View {
         case 5..<12: return "Good morning\(name)"
         case 12..<18: return "Good afternoon\(name)"
         default: return "Good evening\(name)"
+        }
+    }
+}
+
+/// A label whose icon takes a colour while the title stays secondary.
+private struct TintedIconLabel: LabelStyle {
+    let tint: Color
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.foregroundStyle(tint)
+            configuration.title
         }
     }
 }
