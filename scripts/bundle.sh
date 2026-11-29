@@ -20,6 +20,7 @@ cp "$BIN/Bassotto"              "$APP/Contents/MacOS/Bassotto"
 cp Support/App/Info.plist       "$APP/Contents/Info.plist"
 cp Support/App/AppIcon.icns     "$APP/Contents/Resources/AppIcon.icns"
 cp -R Support/Sprites           "$APP/Contents/Resources/Sprites"
+cp -R Support/Sounds            "$APP/Contents/Resources/Sounds"
 # Personal content (gitignored): only in your own local builds, never in public releases
 # (BASSOTTO_PUBLIC=1). In the app it's imported once, then synced to your person encrypted.
 if [[ -z "${BASSOTTO_PUBLIC:-}" && -f Personal/Personal.json ]]; then

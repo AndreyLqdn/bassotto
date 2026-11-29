@@ -48,11 +48,26 @@ final class Chime {
     /// A small, soft "wuf": something arrived from your person.
     func woof() { play(woofBuffer) }
 
-    /// "Bau bau!": two happy little barks (waking up).
-    func happyBarks() { play(happyBarksBuffer) }
+    /// A real puppy's bark (waking up). Falls back to the synthesized one.
+    func happyBarks() { if !playRecording("puppy-bark") { play(happyBarksBuffer) } }
 
-    /// One lower, softer "bau" (off to bed).
-    func sleepyBark() { play(sleepyBarkBuffer) }
+    /// A real puppy's little whine (off to bed, a bit sad). Falls back to a soft bark.
+    func sleepyBark() { if !playRecording("puppy-whine") { play(sleepyBarkBuffer) } }
+
+    /// Real recordings (CC0, see Support/Sounds/CREDITS.md), kept alive while they play.
+    private var recordings: [String: AVAudioPlayer] = [:]
+
+    private func playRecording(_ name: String) -> Bool {
+        if recordings[name] == nil,
+           let url = Bundle.main.url(forResource: name, withExtension: "m4a", subdirectory: "Sounds") {
+            recordings[name] = try? AVAudioPlayer(contentsOf: url)
+            recordings[name]?.prepareToPlay()
+        }
+        guard let player = recordings[name] else { return false }
+        player.volume = volume
+        player.currentTime = 0
+        return player.play()
+    }
 
     /// "Poof!": a soft burst of air with a little low thump (cartoon smoke cloud).
     func poof() { play(poofBuffer) }
