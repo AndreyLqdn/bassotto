@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SwiftUI
 
 /// Puts the dog on screen and runs his behaviour. He stays put (on the Dock by the Trash,
 /// or wherever she dragged him), blinks and wags now and then, taps his front paws along
@@ -16,10 +17,16 @@ final class StageController: NSObject {
 
     @ObservationIgnored private let sleepAfter: TimeInterval = 600
     @ObservationIgnored private var panel: StagePanel?
-    @ObservationIgnored private var dog: SpriteDog?
+    @ObservationIgnored private(set) var dog: SpriteDog?
     @ObservationIgnored private var timers: [Timer] = []
-    @ObservationIgnored private var asleep = false
-    @ObservationIgnored private var busyUntil = Date.distantPast
+    @ObservationIgnored private(set) var asleep = false
+    @ObservationIgnored var busyUntil = Date.distantPast
+    /// Double-click on him (the quick menu).
+    @ObservationIgnored var onDoubleClick: () -> Void = {}
+    /// True while he should keep quiet (a call, focus mode): no sounds, no cards.
+    @ObservationIgnored var isQuiet: () -> Bool = { false }
+    /// Seconds of inactivity before he falls asleep (shorter at bedtime).
+    @ObservationIgnored var sleepAfterOverride: TimeInterval?
     @ObservationIgnored private var lastKeyCount: UInt32 = 0
     @ObservationIgnored private var lastTypedAt = Date.distantPast
     @ObservationIgnored private var nextPawIsLeft = true
@@ -30,7 +37,7 @@ final class StageController: NSObject {
     @ObservationIgnored var stats: TypingStats?
 
     /// Respect "Reduce motion" (System Settings → Accessibility → Display).
-    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var reduceMotion: Bool { settings.reduceMotion }
 
     init(settings: AppSettings, focus: FocusTimer) {
         self.settings = settings
@@ -69,6 +76,14 @@ final class StageController: NSObject {
         let dog = SpriteDog(scale: settings.dogScale)
         dog.onClick = { [weak self] in self?.click() }
         dog.onDrag = { [weak self] d in self?.drag(by: d) }
+        dog.onDoubleClick = { [weak self] in
+            guard let self else { return }
+            self.chime.stop()
+            if self.wakeIfAsleep() { return }
+            self.onDoubleClick()
+        }
+        dog.setAccessory(settings.accessory == .none ? nil : settings.accessory.rawValue)
+        if let old = self.dog { dog.restPose = old.restPose }
         dog.onDragEnd = { [weak self] in self?.settings.customOrigin = self?.panel?.frame.origin }
         dog.setCoat(settings.coat.color)
         let bottomLeft = panel.frame.origin
@@ -135,7 +150,7 @@ final class StageController: NSObject {
     // MARK: Daily moments
 
     private func present(_ moment: DailyMoments.Moment) -> Bool {
-        guard isVisible, !focus.isRunning else { return false }
+        guard isVisible, !focus.isRunning, !isQuiet() else { return false }
         switch moment {
         case .morning:
             guard let weather else { return false }
@@ -146,6 +161,20 @@ final class StageController: NSObject {
             dog?.wag(times: 3)
             hud.show(icon: f.symbol, tint: [.orange, .yellow], title: OverviewPane.greeting(),
                      message: line, buttons: [.init(title: "Thanks!") {}], dismissAfter: 10)
+        case .birthday:
+            dog?.wag(times: 8)
+            play("Pop")
+            let name = PersonalContent.shared.name.map { ", \($0)" } ?? ""
+            hud.show(icon: "birthday.cake.fill", tint: [.pink, .orange], title: "Happy birthday\(name)! 🎂",
+                     message: "Today is all about you. Extra treats for everyone 🐾",
+                     buttons: [.init(title: "🥳", prominent: true) {}], dismissAfter: 30)
+        case .anniversary:
+            guard let line = PersonalContent.shared.anniversaryToday else { return false }
+            dog?.wag(times: 6)
+            play("Pop")
+            let from = PersonalContent.shared.partner.map { "From \($0), with love." } ?? "Lots of love today."
+            hud.show(icon: "heart.fill", tint: [.pink, .red], title: line, message: from,
+                     buttons: [.init(title: "❤️", prominent: true) {}], dismissAfter: 30)
         case .note:
             guard let note = PersonalContent.shared.noteForToday else { return false }
             dog?.wag(times: 5)
@@ -226,7 +255,7 @@ final class StageController: NSObject {
             dog.show(nextPawIsLeft ? .typeLeft : .typeRight)
             nextPawIsLeft.toggle()
         } else if dog.pose == .typeLeft || dog.pose == .typeRight, Date().timeIntervalSince(lastTypedAt) > 0.25 {
-            dog.show(.awake)
+            dog.show(dog.restPose)
         }
     }
 
@@ -239,7 +268,7 @@ final class StageController: NSObject {
     private func checkIdle() {
         guard isVisible, let dog else { return }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-        if !asleep, idle >= sleepAfter, !focus.isRunning {
+        if !asleep, idle >= (sleepAfterOverride ?? sleepAfter), !focus.isRunning {
             asleep = true
             dog.show(.asleep)
             if !reduceMotion { dog.showZzz(true); dog.breathe(true) }
@@ -250,33 +279,33 @@ final class StageController: NSObject {
     }
 
     @discardableResult
-    private func wakeIfAsleep() -> Bool {
+    func wakeIfAsleep() -> Bool {
         guard asleep else { return false }
         asleep = false
         dog?.showZzz(false); dog?.breathe(false)
-        dog?.show(.awake)
+        if let dog { dog.show(dog.restPose) }
         return true
     }
 
     private var isTyping: Bool { Date().timeIntervalSince(lastTypedAt) < 1.5 }
 
     private func maybeBlink() {
-        guard isVisible, !asleep, !isTyping, Date() >= busyUntil, Bool.random(), let dog, dog.pose == .awake else { return }
+        guard isVisible, !asleep, !isTyping, Date() >= busyUntil, Bool.random(), let dog, dog.pose == .awake, dog.restPose == .awake else { return }
         dog.show(.blink)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             guard let self, !self.asleep, self.dog?.pose == .blink else { return }
-            self.dog?.show(.awake)
+            if let dog = self.dog { dog.show(dog.restPose) }
         }
     }
 
     private func maybeWag() {
-        guard isVisible, !asleep, !isTyping, !reduceMotion, Date() >= busyUntil, Double.random(in: 0..<1) < 0.35, let dog, dog.pose == .awake else { return }
+        guard isVisible, !asleep, !isTyping, !reduceMotion, Date() >= busyUntil, Double.random(in: 0..<1) < 0.35, let dog, dog.pose == dog.restPose else { return }
         dog.wag()
     }
 
     /// Our own synthesized sounds: "Pop" = hi, "Tink" = session starts, "Glass" = gentle ~8 s alarm.
-    private func play(_ name: String) {
-        guard settings.soundsOn else { return }
+    func play(_ name: String) {
+        guard settings.soundsOn, !isQuiet() || name == "Glass" else { return }
         switch name {
         case "Pop": chime.softPop()
         case "Tink": chime.start()
@@ -325,6 +354,17 @@ final class StageController: NSObject {
     }
 
     func applyCoat() { dog?.setCoat(settings.coat.color) }
+
+    func applyAccessory() { dog?.setAccessory(settings.accessory == .none ? nil : settings.accessory.rawValue) }
+
+    /// Shows a card unless he's keeping quiet (calls, focus mode). Returns whether it showed.
+    @discardableResult
+    func card(icon: String, tint: [Color], title: String, message: String,
+              buttons: [HUD.Button], dismissAfter: TimeInterval = 10, evenIfQuiet: Bool = false) -> Bool {
+        guard evenIfQuiet || !isQuiet() else { return false }
+        hud.show(icon: icon, tint: tint, title: title, message: message, buttons: buttons, dismissAfter: dismissAfter)
+        return true
+    }
 
     private func every(_ seconds: TimeInterval, _ body: @escaping @MainActor (StageController) -> Void) {
         let t = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in

@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct BassottoApp: App {
@@ -19,9 +20,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let focus = FocusTimer()
     let weather = WeatherService()
     let stats = TypingStats()
+    let oneThing = OneThingStore()
+    let messenger = Messenger()
+    let location = LocationProvider()
     lazy var stage = StageController(settings: settings, focus: focus)
+    lazy var companion = Companion(stage: stage, settings: settings, focus: focus, oneThing: oneThing)
     lazy var dashboard = DashboardWindow { [unowned self] in
-        DashboardView(settings: settings, focus: focus, stats: stats, stage: stage, weather: weather)
+        DashboardView(app: self)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -30,6 +35,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stage.stats = stats
         stage.start()
         stats.start()
+        companion.extraMenuItems = { [unowned self] in
+            guard messenger.isPaired else { return [] }
+            let name = messenger.partnerName ?? "your person"
+            return [.init(symbol: "heart.fill", title: "Send \(name) a heart", tint: .red) { [unowned self] in
+                messenger.sendPing()
+                stage.dog?.say("Sent ❤️")
+                stage.dog?.wag(times: 3)
+            }]
+        }
+        companion.start()
+
+        messenger.onReceive = { [unowned self] message in received(message) }
+        messenger.start()
+
+        location.onUpdate = { [unowned self] coordinate in
+            if settings.shareLocation { messenger.shareLocation(coordinate) }
+            if weather.usesLocation || weather.cityName == nil {
+                weather.useLocation(lat: coordinate.latitude, lon: coordinate.longitude, city: location.city)
+                Task { await weather.refresh() }
+            }
+        }
+        if location.authorized { location.requestAndStart() }
+
+        if OnboardingWindow.isNeeded { showOnboarding() }
+    }
+
+    /// Distance between the two of you, when both locations are known.
+    var distanceKm: Double? { location.coordinate.flatMap { messenger.distanceKm(from: $0) } }
+
+    // MARK: Messages
+
+    private func received(_ message: Message) {
+        let from = messenger.partnerName ?? "Your person"
+        stage.wakeIfAsleep()
+        stage.dog?.wag(times: 5)
+        stage.play("Pop")
+        switch message.kind {
+        case .ping:
+            stage.dog?.say("\(from) is thinking of you ❤️", seconds: 5)
+        case .photo:
+            stage.dog?.say("A photo from \(from)! 📸", seconds: 4)
+            stage.card(icon: "photo.fill", tint: [.pink], title: "\(from) sent a photo",
+                       message: "Saved in Pictures → Bassotto.",
+                       buttons: [.init(title: "Open", prominent: true) { [unowned self] in
+                                     if let url = message.photoURL { NSWorkspace.shared.open(url) }
+                                     messenger.markAllRead() },
+                                 .init(title: "Reply") { [unowned self] in dashboard.show(section: .messages) }],
+                       dismissAfter: 20)
+        case .text:
+            stage.card(icon: "bubble.left.fill", tint: [.blue], title: from, message: message.text ?? "",
+                       buttons: [.init(title: "Reply", prominent: true) { [unowned self] in dashboard.show(section: .messages) },
+                                 .init(title: "❤️") { [unowned self] in messenger.sendPing() }],
+                       dismissAfter: 20)
+        default:
+            break
+        }
+    }
+
+    // MARK: Onboarding
+
+    private var onboarding: OnboardingWindow?
+
+    func showOnboarding() {
+        let window = OnboardingWindow(callbacks: .init(
+            requestNotifications: {
+                (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+            },
+            requestCalendar: { [unowned self] in
+                let ok = await companion.enableMeetings()
+                settings.meetingHeadsUp = ok
+                return ok
+            },
+            requestLocation: { [unowned self] in
+                location.requestAndStart()
+                return true
+            },
+            setOpenAtLogin: { on in _ = LaunchAtLogin.set(on) },
+            finish: { [unowned self] name, coatIndex in
+                settings.dogName = name
+                settings.coat = Coat.allCases[min(max(coatIndex, 0), Coat.allCases.count - 1)]
+                stage.applyCoat()
+                stage.dog?.wag(times: 5)
+                stage.dog?.say(name.isEmpty ? "Hi! 🐾" : "Hi, I'm \(name)! 🐾", seconds: 5)
+                onboarding = nil
+            }))
+        onboarding = window
+        window.show()
     }
 }
 
@@ -58,6 +150,13 @@ private struct MenuContent: View {
             .keyboardShortcut(",")
         Button(app.focus.isRunning ? "Stop focus session" : "Start focus (\(app.settings.focusMinutes) min)") {
             app.focus.toggle(minutes: app.settings.focusMinutes)
+        }
+        Button(app.companion.focusModeOn ? "End focus mode" : "Focus mode: quiet for 1 hour") {
+            app.companion.setFocusMode(minutes: app.companion.focusModeOn ? nil : 60)
+        }
+        Button("Quick thought… (⌃⌥Space)") { app.companion.showCapture() }
+        Button(app.messenger.unreadCount > 0 ? "Messages (\(app.messenger.unreadCount) new)…" : "Messages…") {
+            app.dashboard.show(section: .messages)
         }
         Divider()
         Button(app.stage.isVisible ? "Put to bed" : "Wake up") { app.stage.toggleVisible() }

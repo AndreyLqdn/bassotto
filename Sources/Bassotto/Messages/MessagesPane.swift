@@ -1,0 +1,533 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The Messages page of the dashboard: a pairing screen until the two Macs are linked,
+/// then a small iMessage-style chat with photos, hearts and the distance between you.
+struct MessagesPane: View {
+    let messenger: Messenger
+    /// Kilometres between the two Macs, when both locations are known.
+    let distanceKm: Double?
+    /// Whether this Mac shares its approximate location.
+    @Binding var shareLocation: Bool
+
+    var body: some View {
+        Group {
+            if messenger.isPaired {
+                ChatView(messenger: messenger, distanceKm: distanceKm, shareLocation: $shareLocation)
+            } else {
+                PairingView { messenger.pairingChanged() }
+            }
+        }
+        .navigationTitle("Messages")
+    }
+}
+
+// MARK: - Pairing
+
+private struct PairingView: View {
+    let onPaired: () -> Void
+
+    private enum Step { case choose, showCode(String), enter }
+
+    @State private var step: Step = .choose
+    @State private var name = Pairing.displayName
+    @State private var typed = ""
+    @State private var error: String?
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                Image(systemName: "heart.text.square.fill")
+                    .font(.system(size: 54))
+                    .foregroundStyle(.pink.gradient)
+                VStack(spacing: 6) {
+                    Text("Pair with your person").font(.largeTitle.bold())
+                    Text("Messages and photos go straight between your two Macs, end-to-end encrypted. No account, nothing stored online.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: 420)
+                }
+
+                LabeledContent("Your name") {
+                    TextField("Your name", text: $name)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                        .onChange(of: name) { _, new in Pairing.displayName = new.trimmingCharacters(in: .whitespaces) }
+                }
+                .frame(maxWidth: 320)
+
+                switch step {
+                case .choose: chooser
+                case .showCode(let code): codeView(code)
+                case .enter: enterView
+                }
+            }
+            .padding(32)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var chooser: some View {
+        HStack(spacing: 14) {
+            Button {
+                step = .showCode(Pairing.create().code)
+            } label: {
+                Label("Create a code", systemImage: "key.fill").frame(minWidth: 150)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+
+            Button {
+                step = .enter
+            } label: {
+                Label("Enter a code", systemImage: "keyboard").frame(minWidth: 150)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+        }
+    }
+
+    private func codeView(_ code: String) -> some View {
+        VStack(spacing: 14) {
+            Text("On the other Mac, choose “Enter a code” and type or paste this:")
+                .foregroundStyle(.secondary)
+            Text(Self.lines(of: code))
+                .font(.system(size: 26, weight: .semibold, design: .monospaced))
+                .multilineTextAlignment(.center)
+                .lineSpacing(6)
+                .textSelection(.enabled)
+                .padding(18)
+                .background(RoundedRectangle(cornerRadius: 14).fill(.quaternary))
+            HStack {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    copied = true
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                Button("Done") { onPaired() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            Text("Keep it between the two of you: anyone with this code can read your messages.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var enterView: some View {
+        VStack(spacing: 12) {
+            Text("Type or paste the code shown on the other Mac. Dashes and spaces don’t matter.")
+                .foregroundStyle(.secondary)
+            TextField("XXXXX-XXXXX-…", text: $typed, axis: .vertical)
+                .font(.system(size: 18, design: .monospaced))
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(2...4)
+                .frame(maxWidth: 460)
+                .onSubmit(join)
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            HStack {
+                Button("Back") { step = .choose; error = nil }
+                Button("Pair", action: join)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    private func join() {
+        do {
+            _ = try Pairing.join(code: typed)
+            error = nil
+            onPaired()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Splits "AAAAA-BBBBB-…" into lines of four groups, for reading aloud.
+    static func lines(of code: String) -> String {
+        let groups = code.split(separator: "-").map(String.init)
+        return stride(from: 0, to: groups.count, by: 4)
+            .map { groups[$0..<min($0 + 4, groups.count)].joined(separator: " ") }
+            .joined(separator: "\n")
+    }
+}
+
+// MARK: - Chat
+
+private struct ChatView: View {
+    let messenger: Messenger
+    let distanceKm: Double?
+    @Binding var shareLocation: Bool
+
+    @State private var draft = ""
+    @State private var sending = false
+    @State private var sendError: String?
+    @State private var dropTargeted = false
+    @State private var confirmUnpair = false
+    @State private var showCode = false
+
+    private static let reactions = ["❤️", "😂", "😮", "😢", "👍"]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            settingsRow
+            Divider()
+            transcript
+            Divider()
+            composer
+        }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8]))
+                    .background(Color.accentColor.opacity(0.06))
+                    .overlay(Label("Drop to send", systemImage: "photo").font(.title2.bold()))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let images = urls.filter { (UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image)) ?? false }
+            guard !images.isEmpty else { return false }
+            for url in images { sendPhoto(url) }
+            return true
+        } isTargeted: { dropTargeted = $0 }
+        .onAppear { messenger.markAllRead() }
+        .onChange(of: messenger.messages.count) { messenger.markAllRead() }
+        .confirmationDialog("Unpair this Mac?", isPresented: $confirmUnpair) {
+            Button("Unpair", role: .destructive) { messenger.unpair() }
+        } message: {
+            Text("You’ll stop getting messages until you pair again. Your history stays on this Mac.")
+        }
+        .alert("Pairing code", isPresented: $showCode) {
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(messenger.pairing?.code ?? "", forType: .string)
+            }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(PairingView.lines(of: messenger.pairing?.code ?? ""))
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            ZStack(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(Color.pink.gradient)
+                    .frame(width: 40, height: 40)
+                    .overlay(Text(initial).font(.title3.bold()).foregroundStyle(.white))
+                Circle()
+                    .fill(messenger.isConnected ? Color.green : Color.gray)
+                    .frame(width: 11, height: 11)
+                    .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
+                    .help(messenger.isConnected ? "Connected" : "Reconnecting…")
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(messenger.partnerName ?? "Your person").font(.headline)
+                Group {
+                    if let seen = messenger.partnerLastSeen {
+                        Text("Last seen \(seen.formatted(.relative(presentation: .named)))")
+                    } else {
+                        Text("Hasn’t said hello yet")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let distanceKm {
+                Text("📍 \(Self.distanceText(distanceKm))")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(.quaternary))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private var settingsRow: some View {
+        HStack {
+            Toggle("Share my approximate location", isOn: $shareLocation)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.caption)
+                .help("Rounded to about 1 km, so only the distance between you is shown.")
+            Spacer()
+            Button("Pairing code") { showCode = true }
+                .buttonStyle(.link)
+                .font(.caption)
+            Button("Unpair…") { confirmUnpair = true }
+                .buttonStyle(.link)
+                .font(.caption)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    private var initial: String {
+        (messenger.partnerName?.first).map { String($0).uppercased() } ?? "♥"
+    }
+
+    static func distanceText(_ km: Double) -> String {
+        if km < 1 { return "Less than 1 km apart" }
+        return "\(km.formatted(.number.precision(.fractionLength(0)))) km apart"
+    }
+
+    // MARK: Transcript
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    if messenger.messages.isEmpty {
+                        VStack(spacing: 8) {
+                            Text("🐾").font(.system(size: 40))
+                            Text("No messages yet. Say hi, or send a heart.").foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 60)
+                    }
+                    ForEach(Array(messenger.messages.enumerated()), id: \.element.id) { index, message in
+                        if showsTimestamp(at: index) {
+                            Text(Self.timestamp(message.date))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 12)
+                                .padding(.bottom, 2)
+                        }
+                        row(message)
+                            .id(message.id)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+            .onAppear { scrollToEnd(proxy, animated: false) }
+            .onChange(of: messenger.messages.last?.id) { scrollToEnd(proxy, animated: true) }
+        }
+    }
+
+    private func scrollToEnd(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard let last = messenger.messages.last?.id else { return }
+        if animated {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(last, anchor: .bottom)
+        }
+    }
+
+    private func showsTimestamp(at index: Int) -> Bool {
+        guard index > 0 else { return true }
+        let previous = messenger.messages[index - 1].date
+        let current = messenger.messages[index].date
+        return current.timeIntervalSince(previous) > 3600 || !Calendar.current.isDate(previous, inSameDayAs: current)
+    }
+
+    static func timestamp(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return "Today \(time)" }
+        if calendar.isDateInYesterday(date) { return "Yesterday \(time)" }
+        if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
+            return "\(date.formatted(.dateTime.weekday(.wide))) \(time)"
+        }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    @ViewBuilder
+    private func row(_ message: Message) -> some View {
+        HStack {
+            if message.fromMe { Spacer(minLength: 60) }
+            bubble(message)
+                .overlay(alignment: message.fromMe ? .bottomLeading : .bottomTrailing) {
+                    if let reaction = message.reaction {
+                        Text(reaction)
+                            .font(.callout)
+                            .padding(3)
+                            .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
+                            .offset(x: message.fromMe ? -10 : 10, y: 10)
+                    }
+                }
+                .padding(.bottom, message.reaction == nil ? 0 : 10)
+                .contextMenu {
+                    if !message.fromMe {
+                        ForEach(Self.reactions, id: \.self) { emoji in
+                            Button(emoji) { messenger.react(emoji, to: message) }
+                        }
+                    }
+                    if let text = message.text {
+                        Button("Copy") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(text, forType: .string)
+                        }
+                    }
+                    if let url = message.photoURL {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    }
+                }
+                .help(message.date.formatted(date: .abbreviated, time: .shortened))
+            if !message.fromMe { Spacer(minLength: 60) }
+        }
+    }
+
+    @ViewBuilder
+    private func bubble(_ message: Message) -> some View {
+        switch message.kind {
+        case .ping:
+            VStack(spacing: 2) {
+                Text("💛").font(.system(size: 40))
+                Text(message.fromMe ? "You sent a heart" : "Thinking of you")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+        case .photo where message.photoURL != nil:
+            PhotoThumbnail(url: message.photoURL!)
+        default:
+            Text(message.text ?? "")
+                .textSelection(.enabled)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .foregroundStyle(message.fromMe ? Color.white : Color.primary)
+                .background(
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .fill(message.fromMe ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.gray.opacity(0.2)))
+                )
+                .italic(message.kind == .photo)
+        }
+    }
+
+    // MARK: Composer
+
+    private var composer: some View {
+        VStack(spacing: 6) {
+            if let error = sendError ?? messenger.lastError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                Button(action: pickPhoto) {
+                    Image(systemName: "photo.on.rectangle.angled").font(.title3)
+                }
+                .buttonStyle(.borderless)
+                .help("Send a photo")
+
+                TextField("Message", text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.quaternary))
+                    .onSubmit(sendDraft)
+
+                if sending {
+                    ProgressView().controlSize(.small).padding(.bottom, 4)
+                }
+
+                Button { messenger.sendPing() } label: {
+                    Image(systemName: "heart.fill").font(.title3).foregroundStyle(.pink)
+                }
+                .buttonStyle(.borderless)
+                .help("Send a heart")
+
+                Button(action: sendDraft) {
+                    Image(systemName: "arrow.up.circle.fill").font(.title2)
+                }
+                .buttonStyle(.borderless)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Send")
+            }
+        }
+        .padding(12)
+    }
+
+    private func sendDraft() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        sendError = nil
+        Task {
+            do {
+                try await messenger.send(text: text)
+            } catch {
+                sendError = error.localizedDescription
+                if draft.isEmpty { draft = text }
+            }
+        }
+    }
+
+    private func pickPhoto() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.message = "Choose photos to send"
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { sendPhoto(url) }
+    }
+
+    private func sendPhoto(_ url: URL) {
+        sending = true
+        sendError = nil
+        Task {
+            defer { sending = false }
+            do {
+                try await messenger.send(photo: url)
+            } catch {
+                sendError = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// A rounded photo thumbnail that opens the full image in Preview when clicked.
+private struct PhotoThumbnail: View {
+    let url: URL
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(.quaternary)
+                    .frame(width: 200, height: 150)
+                    .overlay(ProgressView().controlSize(.small))
+            }
+        }
+        .frame(maxWidth: 240, maxHeight: 240)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { NSWorkspace.shared.open(url) }
+        .task(id: url) {
+            let path = url.path
+            image = await Task.detached(priority: .utility) { () -> NSImage? in
+                guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+                      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                          kCGImageSourceCreateThumbnailFromImageAlways: true,
+                          kCGImageSourceCreateThumbnailWithTransform: true,
+                          kCGImageSourceThumbnailMaxPixelSize: 480,
+                      ] as CFDictionary) else { return nil }
+                return NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2))
+            }.value
+        }
+    }
+}

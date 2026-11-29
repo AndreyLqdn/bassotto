@@ -1,40 +1,69 @@
 import Charts
 import SwiftUI
 
-/// The dashboard: a native window with a sidebar. Dog (looks & behaviour), Focus
-/// (Pomodoro) and Stats (typing). Built only from Apple's SwiftUI components and Charts.
+/// The dashboard: a native window with a sidebar. Today, Dog (looks), Focus (Pomodoro),
+/// Messages (with your person), Stats (typing) and Settings. Apple's SwiftUI and Charts only.
 struct DashboardView: View {
-    @Bindable var settings: AppSettings
-    let focus: FocusTimer
-    let stats: TypingStats
-    let stage: StageController
-    let weather: WeatherService
+    let app: AppDelegate
+    @Bindable var nav: DashboardNav
 
     enum Section: String, CaseIterable, Identifiable {
-        case today, dog, focus, stats
+        case today, dog, focus, messages, stats, settings
         var id: String { rawValue }
-        var title: String { switch self { case .today: "Today"; case .dog: "Your dog"; case .focus: "Focus"; case .stats: "Typing stats" } }
-        var icon: String { switch self { case .today: "sun.horizon.fill"; case .dog: "pawprint.fill"; case .focus: "timer"; case .stats: "chart.bar.fill" } }
+        var title: String {
+            switch self {
+            case .today: "Today"; case .dog: "Your dog"; case .focus: "Focus"
+            case .messages: "Messages"; case .stats: "Typing stats"; case .settings: "Settings"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .today: "sun.horizon.fill"; case .dog: "pawprint.fill"; case .focus: "timer"
+            case .messages: "bubble.left.and.bubble.right.fill"; case .stats: "chart.bar.fill"; case .settings: "gearshape.fill"
+            }
+        }
     }
 
-    @State private var section: Section? = .today
+    init(app: AppDelegate) {
+        self.app = app
+        self.nav = app.dashboard.nav
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(Section.allCases, selection: $section) { s in
-                Label(s.title, systemImage: s.icon).tag(s)
+            List(Section.allCases, selection: $nav.section) { s in
+                Label(s.title, systemImage: s.icon)
+                    .badge(s == .messages ? app.messenger.unreadCount : 0)
+                    .tag(s)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {
-            switch section ?? .today {
-            case .today: OverviewPane(settings: settings, focus: focus, stats: stats, weather: weather)
-            case .dog: DogPane(settings: settings, stage: stage)
-            case .focus: FocusPane(settings: settings, focus: focus)
-            case .stats: StatsPane(stats: stats)
+            switch nav.section ?? .today {
+            case .today:
+                OverviewPane(settings: app.settings, focus: app.focus, stats: app.stats, weather: app.weather,
+                             oneThing: app.oneThing, distanceKm: app.distanceKm, partnerName: app.messenger.partnerName)
+            case .dog: DogPane(settings: app.settings, stage: app.stage)
+            case .focus: FocusPane(settings: app.settings, focus: app.focus)
+            case .messages:
+                MessagesPane(messenger: app.messenger, distanceKm: app.distanceKm,
+                             shareLocation: Binding(get: { app.settings.shareLocation }, set: { on in
+                                 app.settings.shareLocation = on
+                                 if on { app.location.requestAndStart() }
+                             }))
+                    .onAppear { app.messenger.markAllRead() }
+            case .stats: StatsPane(stats: app.stats)
+            case .settings: SettingsPane(app: app, settings: app.settings, companion: app.companion)
             }
         }
-        .frame(minWidth: 680, minHeight: 460)
+        .frame(minWidth: 720, minHeight: 500)
     }
+}
+
+/// Which page the dashboard shows (so the dog can open it on Messages, for instance).
+@MainActor
+@Observable
+final class DashboardNav {
+    var section: DashboardView.Section? = .today
 }
 
 // MARK: - Dog
@@ -45,6 +74,10 @@ private struct DogPane: View {
 
     var body: some View {
         Form {
+            Section("Name") {
+                TextField("His name", text: $settings.dogName, prompt: Text("Give him a name"))
+            }
+
             Section("Coat") {
                 HStack(spacing: 14) {
                     ForEach(Coat.allCases) { coat in
@@ -67,12 +100,40 @@ private struct DogPane: View {
                 .padding(.vertical, 4)
             }
 
-            Section("When you click him") {
+            Section("Wearing") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
+                    ForEach(Accessory.allCases) { item in
+                        Button {
+                            settings.accessory = item
+                            stage.applyAccessory()
+                        } label: {
+                            VStack(spacing: 6) {
+                                Image(systemName: item.symbol).font(.title3).frame(height: 24)
+                                Text(item.label).font(.caption)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(settings.accessory == item ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05),
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(settings.accessory == item ? Color.accentColor : .clear, lineWidth: 2))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section {
                 Picker("Click action", selection: $settings.clickAction) {
                     ForEach(ClickAction.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
+            } header: {
+                Text("When you click him")
+            } footer: {
+                Text("Double-click him for the quick menu.")
             }
 
             Section("Size") {
@@ -98,7 +159,6 @@ private struct DogPane: View {
 
             Section {
                 Toggle("Show him on screen", isOn: Binding(get: { stage.isVisible }, set: { _ in stage.toggleVisible() }))
-                Toggle("Sounds", isOn: $settings.soundsOn)
             }
         }
         .formStyle(.grouped)
@@ -229,14 +289,16 @@ private struct StatsPane: View {
 /// Hosts the dashboard in a regular window (the app itself lives in the menu bar).
 @MainActor
 final class DashboardWindow {
+    let nav = DashboardNav()
     private var window: NSWindow?
     private let makeView: () -> DashboardView
 
     init(makeView: @escaping () -> DashboardView) { self.makeView = makeView }
 
-    func show() {
+    func show(section: DashboardView.Section? = nil) {
+        if let section { nav.section = section }
         if window == nil {
-            let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 760, height: 520),
+            let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 560),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = "Bassotto"

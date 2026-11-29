@@ -1,4 +1,4 @@
-.PHONY: build run clean icon
+.PHONY: build run clean icon dmg
 
 # Build Bassotto.app into build/ (Command Line Tools only, no Xcode).
 build:
@@ -7,6 +7,11 @@ build:
 # Build, install to /Applications and launch.
 run:
 	./scripts/bundle.sh --install
+
+# Build, then package a drag-to-Applications disk image: build/Bassotto.dmg.
+dmg:
+	./scripts/bundle.sh
+	./scripts/make-dmg.sh
 
 # Regenerate Support/App/AppIcon.icns from Support/App/AppIcon-source.png.
 icon:

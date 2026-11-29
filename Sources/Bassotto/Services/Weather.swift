@@ -81,10 +81,27 @@ enum WeatherError: Error, Sendable {
         defaults.set(place.latitude, forKey: Keys.lat)
         defaults.set(place.longitude, forKey: Keys.lon)
         cityName = name
+        defaults.set(false, forKey: "weather.auto")
         lastFetch = nil  // new city: allow an immediate refresh
         today = nil
         return name
     }
+
+    /// Uses her Mac's (approximate) location instead of a typed city. Moves of under ~5 km
+    /// keep the current forecast.
+    func useLocation(lat: Double, lon: Double, city: String?) {
+        if let c = coordinates, abs(c.lat - lat) < 0.05, abs(c.lon - lon) < 0.05, cityName != nil { return }
+        coordinates = (lat, lon)
+        defaults.set(lat, forKey: Keys.lat)
+        defaults.set(lon, forKey: Keys.lon)
+        cityName = city ?? "Your location"
+        defaults.set(true, forKey: "weather.auto")
+        lastFetch = nil
+        today = nil
+    }
+
+    /// True when the city comes from her Mac's location (not typed).
+    var usesLocation: Bool { defaults.bool(forKey: "weather.auto") }
 
     /// Fetches today's forecast if a city is set. At most once per 30 minutes; errors keep the old value.
     func refresh() async {

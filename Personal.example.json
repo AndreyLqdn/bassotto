@@ -1,7 +1,9 @@
 {
   "_comment": "Copy to Personal/Personal.json (gitignored) and fill in. Bundled into the app at build time; never committed.",
-  "humanName": "",
-  "startDate": "YYYY-MM-DD",
+  "humanName": "Her name (used in greetings)",
+  "partnerName": "Your name (signs the notes)",
+  "startDate": "YYYY-MM-DD (the day you got together; anniversaries are automatic)",
+  "birthday": "MM-DD",
   "notes": [
     { "date": "YYYY-MM-DD", "text": "A note the dog delivers on this day." }
   ]

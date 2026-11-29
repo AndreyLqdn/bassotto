@@ -5,10 +5,10 @@ import QuartzCore
 /// FILL mask painted with the coat colour, so one set of drawings works for every coat.
 /// Pose swaps, the wag, the Zzz and the focus bar are Core Animation: ~0% CPU.
 final class SpriteDog: NSView {
-    enum Pose: String, CaseIterable { case awake, blink, asleep, tail, typeLeft = "type-left", typeRight = "type-right" }
+    enum Pose: String, CaseIterable { case awake, blink, asleep, tail, typeLeft = "type-left", typeRight = "type-right", tired, yawn }
 
     /// Size at scale 1 (points). Sprites are 720×288 px, sharp up to scale 2 on Retina.
-    static let baseSize = CGSize(width: 180, height: 72)
+    static let baseSize = CGSize(width: 180, height: 94)
     static let barHeight: CGFloat = 18
 
     static func canvas(scale: CGFloat) -> CGSize {
@@ -19,8 +19,10 @@ final class SpriteDog: NSView {
     var size: CGSize { CGSize(width: Self.baseSize.width * scale, height: Self.baseSize.height * scale) }
     var barArea: CGFloat { Self.barHeight + 8 }
 
-    /// A click without dragging.
+    /// A click without dragging (fired after the double-click interval, so it never doubles up).
     var onClick: () -> Void = {}
+    /// Two quick clicks: the quick menu.
+    var onDoubleClick: () -> Void = {}
     /// Dragging moves the whole window; called with the drag delta, then once when released.
     var onDrag: (CGSize) -> Void = { _ in }
     var onDragEnd: () -> Void = {}
@@ -29,6 +31,8 @@ final class SpriteDog: NSView {
     private let fill = CALayer()
     private let fillMask = CALayer()
     private let line = CALayer()
+    private let accessory = CALayer()
+    private var pendingClick: DispatchWorkItem?
     private let bar = CALayer()
     private let barFill = CALayer()
     private let ringTrack = CAShapeLayer()
@@ -39,6 +43,10 @@ final class SpriteDog: NSView {
     private var images: [Pose: (line: CGImage, fill: CGImage)] = [:]
     private var zzz: [CATextLayer] = []
     private(set) var pose: Pose = .awake
+    /// The pose he rests in between little actions (.tired when it's getting late).
+    var restPose: Pose = .awake {
+        didSet { if pose == oldValue { show(restPose) } }
+    }
     private var dragStart: NSPoint?
     private var dragged = false
 
@@ -60,6 +68,9 @@ final class SpriteDog: NSView {
         fill.mask = fillMask
         body.addSublayer(fill)
         body.addSublayer(line)
+        accessory.frame = CGRect(origin: .zero, size: size)
+        accessory.contentsGravity = .resizeAspect
+        body.addSublayer(accessory)
         layer?.addSublayer(body)
         buildFocusBar(width: max(140, size.width - 16), canvasWidth: canvas.width)
         buildBubble()
@@ -99,8 +110,33 @@ final class SpriteDog: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if dragged { onDragEnd() } else { onClick() }
-        dragStart = nil
+        defer { dragStart = nil }
+        if dragged { onDragEnd(); return }
+        pendingClick?.cancel()
+        if event.clickCount >= 2 {
+            onDoubleClick()
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in self?.onClick() }
+        pendingClick = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+    }
+
+    /// His head, in screen coordinates (where the quick menu fans out from).
+    var headOnScreen: CGPoint? {
+        guard let window else { return nil }
+        let p = CGPoint(x: body.frame.minX + size.width * 0.24, y: body.frame.maxY - 4)
+        return window.convertPoint(toScreen: convert(p, to: nil))
+    }
+
+    /// Something to wear, drawn over every pose except sleeping (nil = nothing).
+    func setAccessory(_ name: String?) {
+        let image = name.flatMap { Self.image("acc-\($0)") }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        accessory.contents = image
+        accessory.isHidden = image == nil || pose == .asleep
+        CATransaction.commit()
     }
 
     override func resetCursorRects() { addCursorRect(body.frame, cursor: .openHand) }
@@ -108,7 +144,7 @@ final class SpriteDog: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let s = window?.backingScaleFactor ?? 2
-        [body, fill, fillMask, line, bar, barFill, ringTrack, ring, barText, bubble, bubbleText].forEach { $0.contentsScale = s }
+        [body, fill, fillMask, line, accessory, bar, barFill, ringTrack, ring, barText, bubble, bubbleText].forEach { $0.contentsScale = s }
         zzz.forEach { $0.contentsScale = s }
     }
 
@@ -121,6 +157,7 @@ final class SpriteDog: NSView {
         CATransaction.setDisableActions(true)
         line.contents = img.line
         fillMask.contents = img.fill
+        accessory.isHidden = accessory.contents == nil || pose == .asleep
         CATransaction.commit()
     }
 
@@ -136,8 +173,8 @@ final class SpriteDog: NSView {
         guard images[.tail] != nil else { return }
         for i in 0..<(times * 2) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.17 * Double(i)) { [weak self] in
-                guard let self, self.pose == .awake || self.pose == .tail else { return }
-                self.show(i % 2 == 0 ? .tail : .awake)
+                guard let self, self.pose == self.restPose || self.pose == .tail else { return }
+                self.show(i % 2 == 0 ? .tail : self.restPose)
             }
         }
     }

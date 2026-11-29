@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// A floating card at the top of the screen (just under the menu bar) for moments like
-/// "focus started" or "time for a break", with a few quick buttons. Native SwiftUI on a
-/// non-activating panel, so it never steals focus from what she's doing.
+/// A small banner in the top-right corner, where macOS shows notifications: icon, title,
+/// one line of text and a few compact buttons. It slides in, stays while the pointer is
+/// over it, and slides away on its own otherwise. Native SwiftUI on a non-activating
+/// panel, so it never steals focus from what she's doing.
 @MainActor
 final class HUD {
     struct Button: Identifiable {
@@ -17,41 +18,73 @@ final class HUD {
     var onAnyButton: () -> Void = {}
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
+    private var dismissAfter: TimeInterval = 8
+    private var hovering = false
+    private static let width: CGFloat = 356
+    private static let margin: CGFloat = 10
 
     func show(icon: String, tint: [Color], title: String, message: String,
               buttons: [Button], dismissAfter seconds: TimeInterval = 8) {
         hideTask?.cancel()
-        let view = HUDCardView(icon: icon, tint: tint, title: title, message: message,
-                               buttons: buttons.map { b in Button(title: b.title, prominent: b.prominent) { [weak self] in
-                                   self?.onAnyButton(); b.action(); self?.hide()
-                               } })
+        dismissAfter = seconds
+        hovering = false
+        let view = HUDBanner(
+            icon: icon, tint: tint.first ?? .accentColor, title: title, message: message,
+            buttons: buttons.map { b in Button(title: b.title, prominent: b.prominent) { [weak self] in
+                self?.onAnyButton(); b.action(); self?.hide()
+            } },
+            close: { [weak self] in self?.onAnyButton(); self?.hide() },
+            hover: { [weak self] inside in self?.hoverChanged(inside) })
         let host = NSHostingView(rootView: view)
+        host.frame.size = CGSize(width: Self.width, height: 10)
         host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
+        let size = CGSize(width: Self.width, height: host.fittingSize.height)
 
         let panel = self.panel ?? Self.makePanel()
         panel.contentView = host
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
-            let v = screen.visibleFrame
-            panel.setFrame(CGRect(x: v.midX - size.width / 2, y: v.maxY - size.height - 10, width: size.width, height: size.height), display: true)
-        }
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let v = screen.visibleFrame
+        let final = CGRect(x: v.maxX - size.width - Self.margin, y: v.maxY - size.height - Self.margin,
+                           width: size.width, height: size.height)
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        panel.setFrame(reduce ? final : final.offsetBy(dx: size.width * 0.4, dy: 0), display: true)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.22; panel.animator().alphaValue = 1 }
-        self.panel = panel
-
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled else { return }
-            self?.hide()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.32
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            panel.animator().setFrame(final, display: true)
+            panel.animator().alphaValue = 1
         }
+        self.panel = panel
+        scheduleHide(after: seconds)
     }
 
     func hide() {
         hideTask?.cancel()
-        guard let panel else { return }
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }) {
+        guard let panel, panel.isVisible else { return }
+        let out = panel.frame.offsetBy(dx: panel.frame.width * 0.4, dy: 0)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.22
+            panel.animator().alphaValue = 0
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { panel.animator().setFrame(out, display: true) }
+        }) {
             MainActor.assumeIsolated { panel.orderOut(nil) }
+        }
+    }
+
+    /// While the pointer is over the banner it stays; when it leaves, it goes after a short pause.
+    private func hoverChanged(_ inside: Bool) {
+        hovering = inside
+        if inside { hideTask?.cancel() } else { scheduleHide(after: min(dismissAfter, 3)) }
+    }
+
+    private func scheduleHide(after seconds: TimeInterval) {
+        hideTask?.cancel()
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self, !self.hovering else { return }
+            self.hide()
         }
     }
 
@@ -64,46 +97,73 @@ final class HUD {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.isReleasedWhenClosed = false
         p.hidesOnDeactivate = false
+        p.sharingType = .none
         return p
     }
 }
 
-private struct HUDCardView: View {
+private struct HUDBanner: View {
     let icon: String
-    let tint: [Color]
+    let tint: Color
     let title: String
     let message: String
     let buttons: [HUD.Button]
+    let close: () -> Void
+    let hover: (Bool) -> Void
+
+    @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle().fill(LinearGradient(colors: tint, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Image(systemName: icon).font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
-                }
-                .frame(width: 46, height: 46)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 11) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 20, weight: .bold, design: .rounded)).monospacedDigit()
-                    Text(message).font(.system(size: 14)).foregroundStyle(.secondary)
+                    Text(title).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                    Text(message).font(.system(size: 13)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 0)
             }
             if !buttons.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     ForEach(buttons) { b in
-                        SwiftUI.Button(b.title, action: b.action)
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.large)
-                            .tint(b.prominent ? .accentColor : nil)
+                        SwiftUI.Button(action: b.action) {
+                            Text(b.title).font(.system(size: 12, weight: b.prominent ? .semibold : .regular))
+                                .padding(.horizontal, 4)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(b.prominent ? tint : nil)
                     }
+                    Spacer(minLength: 0)
                 }
+                .padding(.leading, 43)
             }
         }
-        .padding(18)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12)))
-        .fixedSize()
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+        .overlay(alignment: .topLeading) {
+            if hovering {
+                SwiftUI.Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(.primary.opacity(0.12)))
+                .offset(x: -6, y: -6)
+                .transition(.opacity)
+            }
+        }
         .padding(8)
+        .onHover { inside in
+            withAnimation(.easeOut(duration: 0.12)) { hovering = inside }
+            hover(inside)
+        }
     }
 }

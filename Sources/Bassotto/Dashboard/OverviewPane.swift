@@ -7,6 +7,9 @@ struct OverviewPane: View {
     let focus: FocusTimer
     let stats: TypingStats
     let weather: WeatherService
+    let oneThing: OneThingStore
+    let distanceKm: Double?
+    let partnerName: String?
 
     @State private var cityQuery = ""
     @State private var cityError: String?
@@ -20,12 +23,20 @@ struct OverviewPane: View {
                 header
 
                 HStack(alignment: .top, spacing: 12) {
-                    if let days = personal.daysTogether {
-                        card("Together", "\(days)", "heart.fill", caption: days == 1 ? "day" : "days")
+                    if let together = personal.togetherText, let days = personal.daysTogether {
+                        card("Together", together, "heart.fill", caption: "\(days.formatted()) days")
+                    }
+                    if let km = distanceKm {
+                        card("Apart", km < 1 ? "Together!" : "\(Int(km.rounded()).formatted()) km", "location.fill",
+                             caption: partnerName.map { "from \($0)" })
                     }
                     card("Focus today", "\(focus.completedToday)", "timer",
                          caption: focus.breaksToday == 1 ? "1 break" : "\(focus.breaksToday) breaks")
                     card("Keys today", stats.todayTotal.formatted(), "keyboard", caption: nil)
+                }
+
+                GroupBox("Your one thing") {
+                    OneThingCard(store: oneThing).padding(4)
                 }
 
                 if let note = personal.noteForToday {
@@ -38,13 +49,6 @@ struct OverviewPane: View {
                 }
 
                 weatherBox
-
-                GroupBox("End-of-day summary") {
-                    Stepper(value: $settings.eveningHour, in: 15...23) {
-                        LabeledContent("He sums up your day at", value: "\(settings.eveningHour):00")
-                    }
-                    .padding(4)
-                }
             }
             .padding(20)
         }
@@ -58,7 +62,7 @@ struct OverviewPane: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(Self.greeting()).font(.system(size: 26, weight: .bold, design: .rounded))
+            Text(Self.greeting(dog: settings.dogName)).font(.system(size: 26, weight: .bold, design: .rounded))
             Text(Date.now.formatted(date: .complete, time: .omitted)).foregroundStyle(.secondary)
         }
     }
@@ -109,14 +113,15 @@ struct OverviewPane: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 4) {
                 Label(title, systemImage: icon).font(.subheadline).foregroundStyle(.secondary)
-                Text(value).font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
+                Text(value).font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.6)
                 Text(caption ?? " ").font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    static func greeting(now: Date = .now) -> String {
+    static func greeting(now: Date = .now, dog: String = "") -> String {
         let name = PersonalContent.shared.humanName.flatMap { $0.isEmpty ? nil : ", \($0)" } ?? ""
         switch Calendar.current.component(.hour, from: now) {
         case 5..<12: return "Good morning\(name)"
