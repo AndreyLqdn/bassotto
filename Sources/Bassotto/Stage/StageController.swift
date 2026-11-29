@@ -30,9 +30,10 @@ final class StageController: NSObject {
     /// Today's one thing (shown in the pill under him), nil when there's none or it's done.
     @ObservationIgnored var oneThingText: () -> String? = { nil }
     @ObservationIgnored private var shownNote: String?
-    @ObservationIgnored private var walking = false
-    @ObservationIgnored private var walkStep = 0
-    @ObservationIgnored private var walkTimer: Timer?
+    /// True while he poofs away or back.
+    @ObservationIgnored private var transitioning = false
+    /// Where he was when put to bed (he comes back there).
+    @ObservationIgnored private var bedOrigin: CGPoint?
     /// True while he should keep quiet (a call, focus mode): no sounds, no cards.
     @ObservationIgnored var isQuiet: () -> Bool = { false }
     /// Seconds of inactivity before he falls asleep (shorter at bedtime).
@@ -219,7 +220,7 @@ final class StageController: NSObject {
 
     /// Her spot if she dragged him, otherwise on the Dock's top edge just left of the Trash.
     @objc func place() {
-        guard !walking, let panel, let origin = restingOrigin() else { return }
+        guard !transitioning, isVisible, let panel, let origin = restingOrigin() else { return }
         panel.setFrameOrigin(origin)
     }
 
@@ -261,7 +262,7 @@ final class StageController: NSObject {
     /// Front paws tap along as she types: one paw per key, alternating, back down when she stops.
     /// Reads the system keystroke counter (how many, never which): no permission needed.
     private func followTyping() {
-        guard isVisible, !walking, !asleep, !reduceMotion, let dog else { return }
+        guard isVisible, !transitioning, !asleep, !reduceMotion, let dog else { return }
         let now = Self.keyCount()
         defer { lastKeyCount = now }
         if now > lastKeyCount {
@@ -276,7 +277,7 @@ final class StageController: NSObject {
     /// The pill under him: the timer (and her one thing) while a session runs, otherwise
     /// just her one thing for today, if she set one.
     func updateFocusText() {
-        guard let dog, !walking, isVisible else { return }
+        guard let dog, !transitioning, isVisible else { return }
         dog.reduceMotion = reduceMotion
         let task = oneThingText()
         if focus.isRunning {
@@ -339,6 +340,7 @@ final class StageController: NSObject {
         case "Glass": chime.alarm()
         case "Woof": chime.woof()
         case "Goodnight": chime.sleepyBark()
+        case "Poof": chime.poof()
         case "Bark": chime.happyBarks()
         default: NSSound(named: NSSound.Name(name))?.play()
         }
@@ -378,10 +380,10 @@ final class StageController: NSObject {
 
     // MARK: Menu actions
 
-    /// Put to bed: he stands up and walks off the nearest edge of the screen.
-    /// Wake up: he trots back in, lies down in his spot and wags.
+    /// Put to bed: a slightly sad face (he knows it's time), then POOF, a cartoon cloud,
+    /// and he's gone. Wake up: POOF, right where he was, and out he comes, happy.
     func toggleVisible() {
-        guard !walking else { return }
+        guard !transitioning else { return }
         isVisible ? putToBed() : wakeUp()
     }
 
@@ -389,85 +391,51 @@ final class StageController: NSObject {
         guard let panel, let dog else { return }
         isVisible = false
         wakeIfAsleep()
+        bedOrigin = panel.frame.origin
         play("Goodnight")
-        guard !reduceMotion, let screen = panel.screen ?? NSScreen.main else { panel.orderOut(nil); return }
-        walking = true
+        guard !reduceMotion else { panel.orderOut(nil); return }
+        transitioning = true
         hud.hide()
-        dog.say("Night night 🌙", seconds: 1.4)
-        let goRight = panel.frame.midX >= screen.frame.midX
-        let target = goRight ? screen.frame.maxX + 10 : screen.frame.minX - panel.frame.width - 10
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-            self?.walk(to: target, facingLeft: !goRight) {
+        dog.hideFocusBar()
+        shownNote = nil
+        dog.show(.sad)
+        dog.say("Okay… night night 🌙", seconds: 1.5)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            self?.play("Poof")
+            dog.poof(appearing: false) {
                 panel.orderOut(nil)
-                dog.setWalking(false)
                 dog.show(.awake)
-                self?.walking = false
-                self?.shownNote = nil
+                dog.setTucked(false)
+                self?.transitioning = false
             }
         }
     }
 
     private func wakeUp() {
-        guard let panel, let dog, let home = restingOrigin() else { return }
+        guard let panel, let dog else { return }
         isVisible = true
-        play("Bark")
-        guard !reduceMotion, let screen = NSScreen.screens.first else {
+        // Back exactly where he was put to bed (if that spot is still on a screen).
+        let frameAt: (CGPoint) -> CGRect = { CGRect(origin: $0, size: panel.frame.size) }
+        if let spot = bedOrigin, NSScreen.screens.contains(where: { $0.frame.intersects(frameAt(spot)) }) {
+            panel.setFrameOrigin(spot)
+        } else if let home = restingOrigin() {
             panel.setFrameOrigin(home)
-            panel.orderFrontRegardless()
-            return
         }
-        walking = true
-        let fromRight = home.x + panel.frame.width / 2 >= screen.frame.midX
-        // Start with his head already peeking in from the edge, so he shows up right away.
-        let peek: CGFloat = 70
-        let start = fromRight ? screen.frame.maxX - peek : screen.frame.minX - panel.frame.width + peek
-        panel.setFrameOrigin(CGPoint(x: start, y: home.y))
-        dog.setWalking(true, facingLeft: fromRight)
-        dog.show(.walkA)
+        dog.show(.awake)
+        guard !reduceMotion else { panel.orderFrontRegardless(); play("Bark"); return }
+        transitioning = true
+        dog.setTucked(true)
         panel.orderFrontRegardless()
-        walk(to: home.x, facingLeft: fromRight) { [weak self] in
-            // Home: lie down, then a happy wag and a few hearts.
-            dog.setWalking(false)
-            dog.show(.awake)
+        play("Poof")
+        dog.poof(appearing: true) { [weak self] in
+            self?.play("Bark")
             dog.wag(times: 6)
             dog.burstHearts()
             dog.say("I'm back! 🐾", seconds: 2)
-            self?.walking = false
+            self?.transitioning = false
             self?.shownNote = nil
             self?.updateFocusText()
         }
-    }
-
-    /// Trots the window to `x`: a 4-step leg cycle (reach, pass, reach, pass) every 0.1 s,
-    /// bouncing on each step, at a pace that matches the legs (~170 pt/s).
-    private func walk(to x: CGFloat, facingLeft: Bool, done: @escaping @MainActor () -> Void) {
-        guard let panel, let dog else { return }
-        let cycle: [SpriteDog.Pose] = [.walkA, .walkPass, .walkB, .walkPass]
-        dog.setWalking(true, facingLeft: facingLeft)
-        dog.show(.walkA)
-        dog.trot(true, step: 0.1)
-        walkStep = 0
-        walkTimer?.invalidate()
-        walkTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let dog = self.dog else { return }
-                self.walkStep += 1
-                dog.show(cycle[self.walkStep % cycle.count])
-            }
-        }
-        let duration = min(max(abs(x - panel.frame.minX) / 200, 0.8), 5)
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = duration
-            ctx.timingFunction = CAMediaTimingFunction(name: .linear)
-            panel.animator().setFrameOrigin(CGPoint(x: x, y: panel.frame.minY))
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                self?.walkTimer?.invalidate()
-                self?.walkTimer = nil
-                self?.dog?.trot(false)
-                done()
-            }
-        })
     }
 
     func applyCoat() { dog?.setCoat(settings.coat) }

@@ -8,10 +8,8 @@ import QuartzCore
 final class SpriteDog: NSView {
     enum Pose: String, CaseIterable { case awake, blink, asleep, tail, typeLeft = "type-left", typeRight = "type-right", tired, yawn
         case tiredTypeLeft = "tired-type-left", tiredTypeRight = "tired-type-right", tiredTail = "tired-tail"
-        /// Standing and walking (side view, facing right): going to bed and coming back.
-        case walkA = "walk-a", walkB = "walk-b", walkPass = "walk-pass"
-
-        var isWalking: Bool { self == .walkA || self == .walkB || self == .walkPass }
+        /// A little sad (he knows it's bedtime).
+        case sad
     }
 
     /// His face for the moment. When tired, every pose keeps the sleepy face (typing, wagging…).
@@ -250,48 +248,121 @@ final class SpriteDog: NSView {
         fillMask.contents = img.fill
         muzzleLine.contents = img.line
         muzzleFillMask.contents = img.fill
-        accessory.isHidden = accessory.contents == nil || pose == .asleep || pose.isWalking
+        accessory.isHidden = accessory.contents == nil || pose == .asleep
         CATransaction.commit()
     }
 
-    private var hiddenBeforeWalk: (thought: Bool, polaroid: Bool) = (true, true)
+    private var hiddenBefore: (thought: Bool, polaroid: Bool) = (true, true)
 
-    /// The trot's bounce: up on the passing steps, down on the reaching ones, with a little
-    /// rock of the body. One cycle = 4 steps (A, pass, B, pass) of `step` seconds.
-    func trot(_ on: Bool, step: TimeInterval = 0.1) {
-        body.removeAnimation(forKey: "trot")
-        guard on, !reduceMotion else { return }
-        let bob = CAKeyframeAnimation(keyPath: "transform.translation.y")
-        bob.values = [0, 3, 0, 3, 0]
-        let rock = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-        rock.values = [-0.025, 0, 0.025, 0, -0.025]
-        let group = CAAnimationGroup()
-        group.animations = [bob, rock]
-        group.duration = step * 4
-        group.repeatCount = .infinity
-        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        body.add(group, forKey: "trot")
-    }
-
-    /// Walking mode: mirrors him when he walks left, and tucks away what's drawn for the
-    /// lying pose (accessory, hearts, polaroid, pill, bubble) until he lies down again.
-    func setWalking(_ on: Bool, facingLeft: Bool = false) {
+    /// Hides him (and what he's holding) for the poof, or brings him back.
+    func setTucked(_ tucked: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        body.sublayerTransform = on && facingLeft ? CATransform3DMakeScale(-1, 1, 1) : CATransform3DIdentity
-        if on {
-            hiddenBeforeWalk = (thought.isHidden, polaroid.isHidden)
+        if tucked {
+            hiddenBefore = (thought.isHidden, polaroid.isHidden)
+            body.isHidden = true
             thought.isHidden = true
-            polaroid.isHidden = true
-            muzzle.isHidden = true
             setBarVisible(false)
             bubbleGlass.layer?.removeAllAnimations()
         } else {
-            thought.isHidden = hiddenBeforeWalk.thought
-            polaroid.isHidden = hiddenBeforeWalk.polaroid
-            muzzle.isHidden = hiddenBeforeWalk.polaroid
+            body.isHidden = false
+            thought.isHidden = hiddenBefore.thought
         }
         CATransaction.commit()
+    }
+
+    /// POOF! A cartoon smoke cloud in his line-art style (white puffs, charcoal outline,
+    /// a few speed lines). At its fullest he vanishes (or appears), then it swells and
+    /// dissolves. `done` runs when the cloud is gone (~0.75 s).
+    func poof(appearing: Bool, done: @escaping @MainActor () -> Void) {
+        let k = min(scale, 1.4)
+        let center = CGPoint(x: body.frame.midX, y: body.frame.minY + size.height * 0.42)
+        let cloud = CALayer()
+        cloud.frame = bounds
+        layer?.addSublayer(cloud)
+
+        // Puffs spread over his whole body: (x offset, y offset, radius), in points at scale 1.
+        let puffs: [(CGFloat, CGFloat, CGFloat)] = [
+            (-72, -6, 17), (-50, 12, 20), (-28, -10, 22), (-4, 14, 23), (20, -8, 22), (44, 12, 20),
+            (66, -4, 18), (-60, -20, 13), (-12, -24, 15), (34, -22, 14), (80, 10, 12), (-82, 10, 11),
+            (0, 30, 16), (-36, 30, 13), (40, 30, 13),
+        ]
+        let start = CACurrentMediaTime()
+        for (i, (dx, dy, r)) in puffs.enumerated() {
+            let radius = r * k
+            let puff = CAShapeLayer()
+            puff.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
+            puff.position = CGPoint(x: center.x + dx * k * (size.width / 180 / k), y: center.y + dy * k)
+            puff.path = CGPath(ellipseIn: puff.bounds.insetBy(dx: 1, dy: 1), transform: nil)
+            puff.fillColor = CGColor(gray: 1, alpha: 1)
+            puff.strokeColor = Self.ink
+            puff.lineWidth = 1.8
+            puff.transform = CATransform3DMakeScale(0.01, 0.01, 1)
+            cloud.addSublayer(puff)
+
+            let delay = Double(i % 5) * 0.025
+            let grow = CASpringAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.01; grow.toValue = 1
+            grow.damping = 11; grow.initialVelocity = 8
+            grow.duration = 0.32
+            grow.beginTime = start + delay
+            grow.fillMode = .both
+            grow.isRemovedOnCompletion = false
+
+            let away = CAAnimationGroup()
+            let swell = CABasicAnimation(keyPath: "transform.scale")
+            swell.fromValue = 1; swell.toValue = 1.45
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1; fade.toValue = 0
+            let drift = CABasicAnimation(keyPath: "position")
+            drift.fromValue = NSValue(point: puff.position)
+            drift.toValue = NSValue(point: CGPoint(x: puff.position.x + dx * 0.25 * k, y: puff.position.y + 10 * k + abs(dy) * 0.2 * k))
+            away.animations = [swell, fade, drift]
+            away.duration = 0.4
+            away.beginTime = start + 0.34 + delay
+            away.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            away.fillMode = .forwards
+            away.isRemovedOnCompletion = false
+
+            puff.add(grow, forKey: "grow")
+            puff.add(away, forKey: "away")
+        }
+
+        // Speed lines bursting out (very cartoon).
+        for i in 0..<10 {
+            let angle = CGFloat(i) / 10 * 2 * .pi + 0.2
+            let inner = CGPoint(x: center.x + cos(angle) * 62 * k * 1.3, y: center.y + sin(angle) * 34 * k)
+            let outer = CGPoint(x: center.x + cos(angle) * 80 * k * 1.3, y: center.y + sin(angle) * 48 * k)
+            let line = CAShapeLayer()
+            let path = CGMutablePath()
+            path.move(to: inner); path.addLine(to: outer)
+            line.path = path
+            line.strokeColor = Self.ink
+            line.lineWidth = 2
+            line.lineCap = .round
+            line.opacity = 0
+            cloud.addSublayer(line)
+            let flash = CAKeyframeAnimation(keyPath: "opacity")
+            flash.values = [0, 1, 1, 0]
+            flash.keyTimes = [0, 0.2, 0.6, 1]
+            flash.duration = 0.4
+            flash.beginTime = start + 0.08
+            let draw = CABasicAnimation(keyPath: "strokeStart")
+            draw.fromValue = 0; draw.toValue = 0.9
+            draw.duration = 0.4
+            draw.beginTime = start + 0.08
+            line.add(flash, forKey: "flash")
+            line.add(draw, forKey: "draw")
+        }
+
+        // At the cloud's fullest: gone (or here).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.setTucked(!appearing)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            cloud.removeFromSuperlayer()
+            done()
+        }
     }
 
     /// The frame actually drawn for a pose in the current mood.

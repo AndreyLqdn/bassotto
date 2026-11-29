@@ -28,7 +28,7 @@ final class Chime {
     private lazy var alarmBuffer = Chime.renderAlarm()
     private lazy var popBuffer = Chime.renderPop()
     private lazy var woofBuffer = Chime.renderWoof()
-    private lazy var goodnightBuffer = Chime.renderGoodnight()
+    private lazy var poofBuffer = Chime.renderPoof()
     private lazy var happyBarksBuffer = Chime.renderBarks(pitch: 1.0, count: 2, loudness: 1.0)
     private lazy var sleepyBarkBuffer = Chime.renderBarks(pitch: 0.82, count: 1, loudness: 0.7)
 
@@ -54,8 +54,8 @@ final class Chime {
     /// One lower, softer "bau" (off to bed).
     func sleepyBark() { play(sleepyBarkBuffer) }
 
-    /// A slow, soft lullaby fall (G–E–C): off to bed.
-    func goodnight() { play(goodnightBuffer) }
+    /// "Poof!": a soft burst of air with a little low thump (cartoon smoke cloud).
+    func poof() { play(poofBuffer) }
 
     /// Stops whatever is playing with a 50 ms fade to avoid clicks.
     func stop() {
@@ -204,10 +204,27 @@ final class Chime {
         return makeBuffer(samples)
     }
 
-    private static func renderGoodnight() -> AVAudioPCMBuffer? {
-        let notes = [Note(freq: 783.99, at: 0.0, gain: 0.55), Note(freq: 659.25, at: 0.26, gain: 0.5),
-                     Note(freq: 523.25, at: 0.52, gain: 0.5), Note(freq: 392.0, at: 0.86, gain: 0.35)]
-        return render(notes, duration: 2.0, decay: 0.55) { t in t > 1.6 ? max(0, (2.0 - t) / 0.4) : 1 }
+    /// Noise through a low-pass filter that opens and closes fast ("pfff"), over a short
+    /// falling sine thump.
+    private static func renderPoof() -> AVAudioPCMBuffer? {
+        let duration = 0.42
+        let count = Int(duration * sampleRate)
+        var samples = [Float](repeating: 0, count: count)
+        var seed: UInt32 = 0x9001_0F0F
+        var lp = 0.0, lp2 = 0.0, phase = 0.0
+        for n in 0..<count {
+            let t = Double(n) / sampleRate
+            seed = seed &* 1664525 &+ 1013904223
+            let white = Double(Int32(bitPattern: seed)) / Double(Int32.max)
+            let cutoff = 0.04 + 0.22 * exp(-t / 0.06)          // bright puff that darkens
+            lp += cutoff * (white - lp)
+            lp2 += cutoff * (lp - lp2)
+            let air = lp2 * min(t / 0.01, 1) * exp(-t / 0.11)
+            phase += 2 * .pi * (70 + 90 * exp(-t / 0.04)) / sampleRate
+            let thump = sin(phase) * min(t / 0.004, 1) * exp(-t / 0.07)
+            samples[n] = Float(2.2 * air + 0.35 * thump)
+        }
+        return makeBuffer(samples)
     }
 
     /// A little dog's soft "wuf" (~0.24 s): a breathy puff, then a voiced bark whose pitch
@@ -295,7 +312,8 @@ final class Chime {
     /// Rendered buffers by name, for offline checks (no engine involved).
     static func renderAllForTesting() -> [(String, AVAudioPCMBuffer)] {
         [("start", renderStart()), ("alarm", renderAlarm()), ("softPop", renderPop()), ("woof", renderWoof()),
-         ("bau-bau", renderBarks(pitch: 1.0, count: 2, loudness: 1.0)), ("bau-sleepy", renderBarks(pitch: 0.82, count: 1, loudness: 0.7))]
+         ("bau-bau", renderBarks(pitch: 1.0, count: 2, loudness: 1.0)), ("bau-sleepy", renderBarks(pitch: 0.82, count: 1, loudness: 0.7)),
+         ("poof", renderPoof())]
             .compactMap { name, buf in buf.map { (name, $0) } }
     }
 }
