@@ -1,97 +1,368 @@
 import AppKit
 import Observation
+import SwiftUI
 
-/// The dog rests on the Dock near the Trash. While you use the Mac he's awake and blinks
-/// now and then; after a while without input he falls asleep (Zzz, slow breathing) and
-/// wakes on your next input. Tap him for a little greeting.
+/// Puts the dog on screen and runs his behaviour. He stays put (on the Dock by the Trash,
+/// or wherever she dragged him), blinks and wags now and then, taps his front paws along
+/// as she types, falls asleep after a long absence, and does her chosen action when clicked.
 @MainActor
 @Observable
 final class StageController: NSObject {
     private(set) var isVisible = true
-    var coat: Coat = Coat(rawValue: UserDefaults.standard.string(forKey: "coat") ?? "") ?? .cream {
-        didSet {
-            UserDefaults.standard.set(coat.rawValue, forKey: "coat")
-            dog?.setCoat(coat.color)
-        }
-    }
+
+    @ObservationIgnored let settings: AppSettings
+    @ObservationIgnored let focus: FocusTimer
+    @ObservationIgnored let hud = HUD()
+    @ObservationIgnored var openDashboard: () -> Void = {}
 
     @ObservationIgnored private let sleepAfter: TimeInterval = 600
     @ObservationIgnored private var panel: StagePanel?
-    @ObservationIgnored private var dog: SpriteDog?
+    @ObservationIgnored private(set) var dog: SpriteDog?
     @ObservationIgnored private var timers: [Timer] = []
-    @ObservationIgnored private var asleep = false
-    @ObservationIgnored private var busyUntil = Date.distantPast       // blink/greet in progress
+    @ObservationIgnored private(set) var asleep = false
+    @ObservationIgnored var busyUntil = Date.distantPast
+    /// One click on him: the quick menu.
+    @ObservationIgnored var onTap: () -> Void = {}
+    /// A click on the heart or the polaroid he's holding: open the chat.
+    @ObservationIgnored var onBadgeClick: () -> Void = {}
+    /// A click on the pill under him: the status popover (timer, one thing, focus mode).
+    @ObservationIgnored var onBarClick: (NSView) -> Void = { _ in }
+    /// Today's one thing (shown in the pill under him), nil when there's none or it's done.
+    @ObservationIgnored var oneThingText: () -> String? = { nil }
+    @ObservationIgnored private var shownNote: String?
+    /// True while he should keep quiet (a call, focus mode): no sounds, no cards.
+    @ObservationIgnored var isQuiet: () -> Bool = { false }
+    /// Seconds of inactivity before he falls asleep (shorter at bedtime).
+    @ObservationIgnored var sleepAfterOverride: TimeInterval?
+    @ObservationIgnored private var lastKeyCount: UInt32 = 0
+    @ObservationIgnored private var lastTypedAt = Date.distantPast
+    @ObservationIgnored private var nextPawIsLeft = true
+    @ObservationIgnored private var hiddenForFullScreen = false
+    @ObservationIgnored let moments = DailyMoments()
+    @ObservationIgnored let chime = Chime()
+    @ObservationIgnored var weather: WeatherService?
+    @ObservationIgnored var stats: TypingStats?
 
-    /// Room above the dog for the Zzz and the hop.
-    private static let stageSize = CGSize(width: SpriteDog.size.width + 40, height: SpriteDog.size.height + 44)
+    /// Respect "Reduce motion" (System Settings → Accessibility → Display).
+    private var reduceMotion: Bool { settings.reduceMotion }
+
+    init(settings: AppSettings, focus: FocusTimer) {
+        self.settings = settings
+        self.focus = focus
+    }
 
     func start() {
-        let panel = StagePanel(size: Self.stageSize)
-        let dog = SpriteDog(frame: CGRect(origin: .zero, size: Self.stageSize))
-        dog.onBoop = { [weak self] in self?.boop() }
-        dog.setCoat(coat.color)
-        panel.contentView = dog
+        let panel = StagePanel(size: SpriteDog.canvas(scale: settings.dogScale))
         self.panel = panel
-        self.dog = dog
+        buildDog()
         place()
         panel.orderFrontRegardless()
 
+        hud.onAnyButton = { [weak self] in self?.chime.stop() }
+        focus.onStart = { [weak self] mode, total, remaining in self?.sessionStarted(mode, total: total, remaining: remaining) }
+        focus.onEnd = { [weak self] mode, finished in self?.sessionEnded(mode, finished: finished) }
+
+        moments.eveningHour = { [weak self] in self?.settings.eveningHour ?? 18 }
+        moments.present = { [weak self] moment in self?.present(moment) ?? false }
+        Task { await weather?.refresh() }
+        lastKeyCount = Self.keyCount()
         NotificationCenter.default.addObserver(self, selector: #selector(place),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        every(1.0 / 12) { $0.followTyping() }
+        every(1) { $0.updateFocusText() }
         every(2) { $0.checkIdle() }
+        every(2) { $0.hideDuringFullScreen() }
         every(3.5) { $0.maybeBlink() }
+        every(9) { $0.maybeWag() }
         every(30) { $0.place() }          // the Dock grows/shrinks as apps open and quit
     }
 
-    // MARK: Position: on the Dock's top edge, just left of the Trash
+    /// (Re)creates the dog view at the current size.
+    private func buildDog() {
+        guard let panel else { return }
+        let dog = SpriteDog(scale: settings.dogScale)
+        dog.onClick = { [weak self] in self?.click() }
+        dog.onDrag = { [weak self] d in self?.drag(by: d) }
+        // Two (or more) quick clicks: start or stop a focus session.
+        dog.onDoubleClick = { [weak self] in
+            guard let self else { return }
+            self.chime.stop()
+            self.wakeIfAsleep()
+            self.focus.toggle(minutes: self.settings.focusMinutes)
+        }
+        dog.onBadgeClick = { [weak self] in self?.onBadgeClick() }
+        dog.onBarClick = { [weak self, weak dog] in if let dog { self?.onBarClick(dog.barAnchor) } }
+        dog.reduceMotion = settings.reduceMotion
+        dog.setAccessory(settings.accessory == .none ? nil : settings.accessory.rawValue)
+        if let old = self.dog { dog.mood = old.mood }
+        shownNote = nil
+        dog.onDragEnd = { [weak self] in self?.settings.customOrigin = self?.panel?.frame.origin }
+        dog.setCoat(settings.coat)
+        let bottomLeft = panel.frame.origin
+        panel.setContentSize(dog.frame.size)
+        panel.setFrameOrigin(bottomLeft)
+        panel.contentView = dog
+        self.dog = dog
+        if focus.isRunning { dog.showFocusBar(total: focus.duration, remaining: focus.remaining); updateFocusText() }
+    }
 
-    @objc private func place() {
+    func applyScale() {
+        buildDog()
+        place()
+    }
+
+    // MARK: Focus sessions
+
+    private func sessionStarted(_ mode: FocusTimer.Mode, total: TimeInterval, remaining: TimeInterval) {
+        dog?.showFocusBar(total: total, remaining: remaining)
+        updateFocusText()
+        let minutes = Int((remaining / 60).rounded())
+        if mode == .focus {
+            dog?.say("Focus: \(minutes) min")
+            hud.show(icon: "timer", tint: [.orange, .pink], title: "Focus · \(minutes) min",
+                     message: oneThingText().map { "On: \($0)" } ?? "I'll keep watch. You've got this.",
+                     buttons: [.init(title: "Stop") { [weak self] in self?.focus.stop() },
+                               .init(title: "+5m") { [weak self] in self?.focus.extend(minutes: 5) }],
+                     dismissAfter: 4)
+        } else {
+            dog?.say("Break: \(minutes) min")
+        }
+        play("Tink")
+    }
+
+    private func sessionEnded(_ mode: FocusTimer.Mode, finished: Bool) {
+        dog?.hideFocusBar()
+        shownNote = nil
+        guard finished else { dog?.say("Stopped"); return }
+        wakeIfAsleep()
+        dog?.wag(times: 5)
+        play("Glass")
+        if mode == .focus {
+            dog?.say("Done! Break time 🐾", seconds: 5)
+            hud.show(icon: "cup.and.saucer.fill", tint: [.pink, .purple], title: "Nice work!",
+                     message: "Time for a break. Your eyes will appreciate it.",
+                     buttons: [.init(title: "Start \(settings.breakMinutes)-min break", prominent: true) { [weak self] in
+                                   guard let self else { return }
+                                   self.focus.start(minutes: self.settings.breakMinutes, mode: .rest) },
+                               .init(title: "+1m") { [weak self] in self?.focus.start(minutes: 1) },
+                               .init(title: "+5m") { [weak self] in self?.focus.start(minutes: 5) },
+                               .init(title: "+15m") { [weak self] in self?.focus.start(minutes: 15) }],
+                     dismissAfter: 20)
+        } else {
+            dog?.say("Back to it? 🐾", seconds: 4)
+            hud.show(icon: "sparkles", tint: [.blue, .purple], title: "Break's over",
+                     message: "Ready for another round?",
+                     buttons: [.init(title: "Start focus", prominent: true) { [weak self] in
+                                   guard let self else { return }
+                                   self.focus.start(minutes: self.settings.focusMinutes) },
+                               .init(title: "Not now") {}],
+                     dismissAfter: 15)
+        }
+    }
+
+    // MARK: Daily moments
+
+    private func present(_ moment: DailyMoments.Moment) -> Bool {
+        guard isVisible, !focus.isRunning, !isQuiet() else { return false }
+        switch moment {
+        case .morning:
+            guard let weather else { return false }
+            guard let f = weather.today, let line = weather.morningLine else {
+                if weather.cityName != nil { Task { await weather.refresh() } }
+                return false                       // try again once the forecast is in
+            }
+            dog?.wag(times: 3)
+            hud.show(icon: f.symbol, tint: [.orange, .yellow], title: OverviewPane.greeting(),
+                     message: line, buttons: [.init(title: "Thanks!") {}], dismissAfter: 10)
+        case .birthday:
+            dog?.wag(times: 8)
+            play("Pop")
+            let name = PersonalContent.shared.name.map { ", \($0)" } ?? ""
+            hud.show(icon: "birthday.cake.fill", tint: [.pink, .orange], title: "Happy birthday\(name)! 🎂",
+                     message: "Today is all about you. Extra treats for everyone 🐾",
+                     buttons: [.init(title: "🥳", prominent: true) {}], dismissAfter: 30)
+        case .anniversary:
+            guard let line = PersonalContent.shared.anniversaryToday else { return false }
+            dog?.wag(times: 6)
+            play("Pop")
+            let from = PersonalContent.shared.partner.map { "From \($0), with love." } ?? "Lots of love today."
+            hud.show(icon: "heart.fill", tint: [.pink, .red], title: line, message: from,
+                     buttons: [.init(title: "❤️", prominent: true) {}], dismissAfter: 30)
+        case .note:
+            guard let note = PersonalContent.shared.noteForToday else { return false }
+            dog?.wag(times: 5)
+            play("Pop")
+            hud.show(icon: "envelope.open.fill", tint: [.pink, .red], title: "A note for you 💌",
+                     message: note, buttons: [.init(title: "❤️", prominent: true) {}], dismissAfter: 30)
+        case .evening:
+            stats?.sample()
+            let keys = stats?.todayTotal ?? 0
+            guard keys > 200 || focus.completedToday > 0 else { return false }   // she wasn't working today
+            var parts: [String] = []
+            if focus.completedToday > 0 { parts.append("\(focus.completedToday) focus session\(focus.completedToday == 1 ? "" : "s")") }
+            if focus.breaksToday > 0 { parts.append("\(focus.breaksToday) break\(focus.breaksToday == 1 ? "" : "s")") }
+            parts.append("\(keys.formatted()) keys")
+            dog?.wag(times: 4)
+            hud.show(icon: "moon.stars.fill", tint: [.indigo, .purple], title: "That's a wrap for today 🐾",
+                     message: parts.joined(separator: " · ") + ". Proud of you!",
+                     buttons: [.init(title: "Open dashboard") { [weak self] in self?.openDashboard() },
+                               .init(title: "Good night") {}],
+                     dismissAfter: 20)
+        }
+        return true
+    }
+
+    // MARK: Position
+
+    /// Her spot if she dragged him, otherwise on the Dock's top edge just left of the Trash.
+    @objc func place() {
         guard let screen = NSScreen.screens.first, let panel else { return }
+        if let custom = settings.customOrigin, NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -20, dy: -20).contains(custom) }) {
+            panel.setFrameOrigin(custom)
+            return
+        }
         let visible = screen.visibleFrame
         let trashX = DockGeometry.trashCenterX(on: screen)
-        let x = min(max(trashX - SpriteDog.size.width / 2 - 26, visible.minX), visible.maxX - Self.stageSize.width)
-        // The sprite's bottom line sits a few points into the Dock so the paws rest on its edge.
-        panel.setFrameOrigin(CGPoint(x: x - 20, y: visible.minY - 4))
+        let size = dog?.size ?? SpriteDog.baseSize
+        let canvas = panel.frame.size
+        let x = min(max(trashX - size.width / 2 - 26, visible.minX), visible.maxX - canvas.width)
+        panel.setFrameOrigin(CGPoint(x: x - 20, y: visible.minY - (dog?.barArea ?? 26) - 4))
+    }
+
+    func resetPosition() {
+        settings.customOrigin = nil
+        place()
+    }
+
+    private func drag(by delta: CGSize) {
+        guard let panel else { return }
+        panel.setFrameOrigin(CGPoint(x: panel.frame.minX + delta.width, y: panel.frame.minY + delta.height))
     }
 
     // MARK: Behaviour
 
+    private func click() {
+        chime.stop()
+        guard let dog else { return }
+        if wakeIfAsleep() { return }
+        busyUntil = Date().addingTimeInterval(0.8)
+        dog.wag(times: 1)
+        onTap()
+    }
+
+    /// Front paws tap along as she types: one paw per key, alternating, back down when she stops.
+    /// Reads the system keystroke counter (how many, never which): no permission needed.
+    private func followTyping() {
+        guard isVisible, !asleep, !reduceMotion, let dog else { return }
+        let now = Self.keyCount()
+        defer { lastKeyCount = now }
+        if now > lastKeyCount {
+            lastTypedAt = Date()
+            dog.show(nextPawIsLeft ? .typeLeft : .typeRight)
+            nextPawIsLeft.toggle()
+        } else if dog.pose == .typeLeft || dog.pose == .typeRight, Date().timeIntervalSince(lastTypedAt) > 0.25 {
+            dog.show(dog.restPose)
+        }
+    }
+
+    /// The pill under him: the timer (and her one thing) while a session runs, otherwise
+    /// just her one thing for today, if she set one.
+    func updateFocusText() {
+        guard let dog else { return }
+        dog.reduceMotion = reduceMotion
+        let task = oneThingText()
+        if focus.isRunning {
+            shownNote = nil
+            let s = Int(focus.remaining.rounded(.up))
+            let time = String(format: "%d:%02d", s / 60, s % 60)
+            dog.setFocusText(task.map { "\(time) · \($0)" } ?? time)
+        } else if let task, settings.showOneThing {
+            if shownNote != task { shownNote = task; dog.showNotePill("☆ " + task) }
+        } else if shownNote != nil {
+            shownNote = nil
+            dog.hideFocusBar()
+        }
+    }
+
     private func checkIdle() {
         guard isVisible, let dog else { return }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-        if !asleep, idle >= sleepAfter {
+        if !asleep, idle >= (sleepAfterOverride ?? sleepAfter), !focus.isRunning {
             asleep = true
-            dog.show(.asleep); dog.showZzz(true); dog.breathe(true)
+            dog.show(.asleep)
+            if !reduceMotion { dog.showZzz(true); dog.breathe(true) }
         } else if asleep, idle < 3 {
-            wake()
+            wakeIfAsleep()
         }
+        if idle < 5 { moments.check() }
     }
 
-    private func wake() {
+    @discardableResult
+    func wakeIfAsleep() -> Bool {
+        guard asleep else { return false }
         asleep = false
         dog?.showZzz(false); dog?.breathe(false)
-        dog?.show(.awake)
-        dog?.hop()
+        if let dog { dog.show(dog.restPose) }
+        return true
     }
 
+    private var isTyping: Bool { Date().timeIntervalSince(lastTypedAt) < 1.5 }
+
     private func maybeBlink() {
-        guard isVisible, !asleep, Date() >= busyUntil, Bool.random(), let dog else { return }
+        guard isVisible, !asleep, !isTyping, Date() >= busyUntil, Bool.random(), let dog, dog.pose == .awake, dog.mood == .normal else { return }
         dog.show(.blink)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
-            guard let self, !self.asleep, Date() >= self.busyUntil else { return }
-            self.dog?.show(.awake)
+            guard let self, !self.asleep, self.dog?.pose == .blink else { return }
+            if let dog = self.dog { dog.show(dog.restPose) }
         }
     }
 
-    private func boop() {
-        guard let dog else { return }
-        if asleep { wake(); return }
-        busyUntil = Date().addingTimeInterval(1.2)
-        dog.show(.greet)
-        dog.hop()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self, !self.asleep else { return }
-            self.dog?.show(.awake)
+    private func maybeWag() {
+        guard isVisible, !asleep, !isTyping, !reduceMotion, Date() >= busyUntil, Double.random(in: 0..<1) < 0.35, let dog, dog.pose == dog.restPose else { return }
+        dog.wag()
+    }
+
+    /// Our own synthesized sounds: "Pop" = hi, "Tink" = session starts, "Glass" = gentle ~8 s alarm.
+    func play(_ name: String) {
+        guard settings.soundsOn, !isQuiet() || name == "Glass" else { return }
+        switch name {
+        case "Pop": chime.softPop()
+        case "Tink": chime.start()
+        case "Glass": chime.alarm()
+        case "Woof": chime.woof()
+        default: NSSound(named: NSSound.Name(name))?.play()
+        }
+    }
+
+    private static func keyCount() -> UInt32 {
+        CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+    }
+
+    /// Steps aside while a full-screen app (a video, a presentation) is in front.
+    private func hideDuringFullScreen() {
+        guard isVisible, let panel else { return }
+        let full = Self.frontAppIsFullScreen()
+        if full, !hiddenForFullScreen {
+            hiddenForFullScreen = true
+            panel.orderOut(nil)
+        } else if !full, hiddenForFullScreen {
+            hiddenForFullScreen = false
+            panel.orderFrontRegardless()
+        }
+    }
+
+    /// True when the frontmost app has a normal-level window covering a whole screen.
+    /// Reads window bounds only (no window contents, no permission needed).
+    private static func frontAppIsFullScreen() -> Bool {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let screens = NSScreen.screens.map(\.frame.size)
+        return list.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? Int32) == pid,
+                  (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            return screens.contains { $0.width == b["Width"] && $0.height == b["Height"] }
         }
     }
 
@@ -100,6 +371,19 @@ final class StageController: NSObject {
     func toggleVisible() {
         isVisible.toggle()
         if isVisible { place(); panel?.orderFrontRegardless() } else { panel?.orderOut(nil) }
+    }
+
+    func applyCoat() { dog?.setCoat(settings.coat) }
+
+    func applyAccessory() { dog?.setAccessory(settings.accessory == .none ? nil : settings.accessory.rawValue) }
+
+    /// Shows a card unless he's keeping quiet (calls, focus mode). Returns whether it showed.
+    @discardableResult
+    func card(icon: String, tint: [Color], title: String, message: String,
+              buttons: [HUD.Button], dismissAfter: TimeInterval = 10, evenIfQuiet: Bool = false) -> Bool {
+        guard evenIfQuiet || !isQuiet() else { return false }
+        hud.show(icon: icon, tint: tint, title: title, message: message, buttons: buttons, dismissAfter: dismissAfter)
+        return true
     }
 
     private func every(_ seconds: TimeInterval, _ body: @escaping @MainActor (StageController) -> Void) {
