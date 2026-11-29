@@ -55,6 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         companion.start()
 
         messenger.onReceive = { [unowned self] message in received(message) }
+        messenger.onHello = { [unowned self] name in
+            stage.dog?.burstHearts()
+            stage.dog?.wag(times: 5)
+            stage.dog?.say(name.map { "Connected with \($0)! 🎉" } ?? "Connected! 🎉", seconds: 5)
+        }
         messenger.start()
 
         location.onUpdate = { [unowned self] coordinate in

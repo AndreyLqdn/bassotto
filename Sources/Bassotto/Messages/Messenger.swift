@@ -1,7 +1,9 @@
+import AppKit
 import CoreLocation
 import CryptoKit
 import Foundation
 import ImageIO
+import Network
 import Observation
 import UniformTypeIdentifiers
 
@@ -10,6 +12,12 @@ struct Message: Codable, Identifiable, Sendable, Equatable {
     /// What a message (or an envelope on the wire) carries.
     enum Kind: String, Codable, Sendable {
         case text, photo, location, ping, reaction
+        /// "Got it": the other Mac received a message (by id).
+        case ack
+        /// "Please send that photo again": it expired on the relay before this Mac could fetch it.
+        case resend
+        /// Sent right after pairing (and answered once), so both Macs learn each other's name.
+        case hello
     }
 
     /// Random id chosen by the sender; the same on both Macs.
@@ -24,6 +32,10 @@ struct Message: Codable, Identifiable, Sendable, Equatable {
     var readAt: Date?
     /// An emoji the other person reacted with.
     var reaction: String?
+    /// Mine, not on the relay yet (no connection): it goes out by itself when it can.
+    var pending: Bool?
+    /// Mine, and the other Mac confirmed it arrived.
+    var deliveredAt: Date?
 
     /// ``photoPath`` as a file URL.
     var photoURL: URL? { photoPath.map { URL(fileURLWithPath: $0) } }
@@ -34,9 +46,15 @@ struct Message: Codable, Identifiable, Sendable, Equatable {
 /// Every message is a small JSON envelope encrypted with ChaChaPoly under the shared
 /// pairing key and published as base64 text on the pair's secret topic. Photos are
 /// encrypted blobs uploaded as ntfy attachments, with their envelope in the `X-Message`
-/// header; the receiver downloads and decrypts them right away because ntfy deletes
-/// attachments after 3 hours. ntfy only ever sees ciphertext and the topic name.
-/// The history (last 200 messages) is kept on this Mac only.
+/// header. ntfy only ever sees ciphertext and the topic name.
+///
+/// Reliability, because the relay forgets (messages after 12 hours, photos after 3):
+/// - every text, heart and photo goes through an **outbox**: it's kept until the other Mac
+///   sends back an **ack**, published again while unconfirmed (photos every 2.5 h, the rest
+///   every 6 h) for up to 3 days, and sent as soon as the network is back if it was offline;
+/// - a photo that expired before it could be fetched is **asked for again**;
+/// - duplicates are ignored by id, and acked again so the sender stops;
+/// - the live stream reconnects after sleep, after a network change, and when it goes silent.
 @MainActor @Observable
 final class Messenger {
     /// Why sending failed.
@@ -57,7 +75,7 @@ final class Messenger {
             case .unreadableImage: "That file doesn’t look like a photo."
             case .photoTooLarge: "That photo is too big to send, even after shrinking it."
             case .rateLimited: "Too many messages today. The relay will let you send again soon."
-            case .server(let code): "The relay answered with error \(code). Try again in a moment."
+            case .server(let code): "The relay answered with error \(code). Trying again soon."
             }
         }
     }
@@ -73,7 +91,7 @@ final class Messenger {
         var text: String?
         var lat: Double?
         var lon: Double?
-        /// For reactions: the id of the message being reacted to.
+        /// For reactions, acks and resend requests: the id of the message concerned.
         var target: String?
     }
 
@@ -84,13 +102,21 @@ final class Messenger {
         var date: Date
     }
 
+    /// Something of mine waiting for the other Mac to confirm it.
+    struct Outgoing: Codable, Sendable {
+        var envelope: Envelope
+        /// Last time it reached the relay (nil = never, e.g. offline).
+        var publishedAt: Date?
+        var attempts = 0
+    }
+
     // MARK: Public state
 
     /// Chat history, oldest first, at most ``historyLimit`` entries.
     private(set) var messages: [Message] = []
-    /// The other person's display name, learned from their last envelope.
+    /// The other person's display name, learned from their envelopes.
     private(set) var partnerName: String?
-    /// When the other Mac last sent anything (including a location update).
+    /// When the other Mac last sent anything (including acks and location updates).
     private(set) var partnerLastSeen: Date?
     /// True while the live stream from ntfy is open.
     private(set) var isConnected = false
@@ -98,15 +124,20 @@ final class Messenger {
     private(set) var lastError: String?
     /// The active pairing, or nil when unpaired.
     private(set) var pairing: Pairing?
+    /// How many of my messages are still waiting to be confirmed.
+    var waitingCount: Int { outbox.count }
 
-    /// Called on the main actor for every new incoming text, photo or ping.
+    /// Called on the main actor for every new incoming text, photo or ping
+    /// (and again when a photo that had expired finally arrives).
     @ObservationIgnored var onReceive: (Message) -> Void = { _ in }
+    /// Called when the other Mac says hello after pairing (with their name, if known).
+    @ObservationIgnored var onHello: (String?) -> Void = { _ in }
 
     /// Whether a pairing exists.
     var isPaired: Bool { pairing != nil }
 
     /// Incoming messages not yet seen.
-    var unreadCount: Int { messages.reduce(0) { $0 + (!$1.fromMe && $1.readAt == nil ? 1 : 0) } }
+    var unreadCount: Int { messages.reduce(0) { $0 + (!$1.fromMe && $1.readAt == nil && $1.kind != .hello ? 1 : 0) } }
 
     /// The partner's last shared location, rounded to about 1 km.
     var partnerLocation: (lat: Double, lon: Double, date: Date)? {
@@ -123,15 +154,32 @@ final class Messenger {
     nonisolated static let maxBodyBytes = 4000
     /// ntfy.sh's anonymous per-attachment limit is 2 MiB; leave room for the cipher overhead.
     nonisolated static let maxPhotoBytes = 2_000_000
+    /// Unconfirmed photos are uploaded again before the relay's 3-hour attachment expiry.
+    nonisolated static let photoRetry: TimeInterval = 2.5 * 3600
+    /// Unconfirmed texts and hearts are published again well within the relay's 12-hour memory.
+    nonisolated static let messageRetry: TimeInterval = 6 * 3600
+    /// After this, an unconfirmed message stops being retried.
+    nonisolated static let giveUpAfter: TimeInterval = 3 * 24 * 3600
+    /// The relay sends a keepalive every ~45 s; silence longer than this means a dead stream.
+    nonisolated static let silenceLimit: TimeInterval = 110
 
-    private let server = URL(string: "https://ntfy.sh")!
+    /// The relay. Overridable for tests.
+    @ObservationIgnored var server = URL(string: "https://ntfy.sh")!
     @ObservationIgnored private let session: URLSession
     @ObservationIgnored private let storeURL: URL
     @ObservationIgnored private let picturesURL: URL
     @ObservationIgnored private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private var housekeeping: Task<Void, Never>?
     @ObservationIgnored private var lastEventID: String?
     @ObservationIgnored private var lastLocationSentAt: Date?
     @ObservationIgnored private var locationSendInFlight = false
+    @ObservationIgnored private var outbox: [Outgoing] = []
+    @ObservationIgnored private var flushing = false
+    @ObservationIgnored private var lastActivity = Date()
+    @ObservationIgnored private var saidHelloTo: String?
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var wasOnline: Bool?
 
     /// - Parameters:
     ///   - pairing: Defaults to the pairing in the Keychain.
@@ -146,7 +194,9 @@ final class Messenger {
             .appendingPathComponent("Bassotto", isDirectory: true)
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 7 * 24 * 3600     // the live stream stays open for days
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.waitsForConnectivity = false
         config.httpAdditionalHeaders = ["User-Agent": "Bassotto"]
         session = URLSession(configuration: config)
         self.pairing = pairing
@@ -155,20 +205,46 @@ final class Messenger {
 
     // MARK: Lifecycle
 
-    /// Opens the live stream (and keeps reconnecting) if paired. Safe to call twice.
+    /// Opens the live stream, starts the outbox and the watchdogs, if paired. Safe to call twice.
     func start() {
-        guard pairing != nil, streamTask == nil else { return }
-        streamTask = Task { [weak self] in await self?.streamLoop() }
+        guard pairing != nil else { return }
+        if streamTask == nil {
+            lastActivity = Date()
+            streamTask = Task { [weak self] in await self?.streamLoop() }
+        }
+        if housekeeping == nil {
+            housekeeping = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    await self?.tick()
+                }
+            }
+        }
+        watchSystem()
+        Task { await flushOutbox() }
     }
 
-    /// Closes the live stream.
+    /// Closes the live stream and stops retrying.
     func stop() {
         streamTask?.cancel()
         streamTask = nil
+        housekeeping?.cancel()
+        housekeeping = nil
         isConnected = false
     }
 
-    /// Re-reads the Keychain after pairing on this Mac, and starts listening.
+    /// Drops the current stream and opens a fresh one (after sleep, a network change, silence).
+    func reconnect() {
+        guard pairing != nil else { return }
+        streamTask?.cancel()
+        streamTask = nil
+        isConnected = false
+        lastActivity = Date()
+        streamTask = Task { [weak self] in await self?.streamLoop() }
+        Task { await flushOutbox() }
+    }
+
+    /// Re-reads the Keychain after pairing on this Mac, says hello, and starts listening.
     func pairingChanged() {
         stop()
         let previousTopic = pairing?.topic
@@ -179,9 +255,12 @@ final class Messenger {
             partnerLastSeen = nil
             partnerSharedLocation = nil
             lastLocationSentAt = nil
+            outbox = []
+            saidHelloTo = nil
             save()
         }
         start()
+        if pairing != nil { sayHello(reply: false) }
     }
 
     /// Forgets the pairing key. The local history stays.
@@ -203,64 +282,50 @@ final class Messenger {
 
     // MARK: Sending
 
-    /// Sends a text message.
+    /// Sends a text message. It shows up right away; if the Mac is offline it goes out later by itself.
     func send(text: String) async throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw SendError.empty }
         let envelope = try makeEnvelope(kind: .text, text: trimmed)
-        try await publish(envelope)
-        append(Message(id: envelope.id, fromMe: true, kind: .text, text: trimmed, date: Date(timeIntervalSince1970: envelope.ts), readAt: Date()))
+        guard try sealedBody(envelope).utf8.count <= Self.maxBodyBytes else { throw SendError.tooLong }
+        append(Message(id: envelope.id, fromMe: true, kind: .text, text: trimmed,
+                       date: Date(timeIntervalSince1970: envelope.ts), readAt: Date(), pending: true))
+        enqueue(envelope)
     }
 
-    /// Shrinks a photo to at most 1600 px (JPEG, quality 0.8, metadata and GPS stripped),
-    /// encrypts it and sends it as an ntfy attachment.
+    /// Shrinks a photo to at most 1600 px (JPEG, metadata and GPS stripped), keeps a copy here,
+    /// and sends it encrypted as an ntfy attachment (later, if offline).
     func send(photo url: URL) async throws {
-        guard let pairing else { throw SendError.notPaired }
+        guard pairing != nil else { throw SendError.notPaired }
         let jpeg = try await Task.detached(priority: .userInitiated) { try Messenger.preparedJPEG(from: url) }.value
-        let blob = try pairing.seal(jpeg)
-        guard blob.count <= Self.maxPhotoBytes + 64 else { throw SendError.photoTooLarge }
         let envelope = try makeEnvelope(kind: .photo)
-        let header = try pairing.seal(JSONEncoder().encode(envelope)).base64EncodedString()
-
-        var request = URLRequest(url: server.appendingPathComponent(pairing.topic))
-        request.httpMethod = "PUT"
-        request.setValue("\(UUID().uuidString.lowercased()).bin", forHTTPHeaderField: "Filename")
-        request.setValue(header, forHTTPHeaderField: "X-Message")
-        request.setValue("no", forHTTPHeaderField: "X-Firebase")
-        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (_, response) = try await session.upload(for: request, from: blob)
-        try Self.check(response)
-
         let path = try savePhoto(jpeg, id: envelope.id, date: Date(timeIntervalSince1970: envelope.ts))
-        append(Message(id: envelope.id, fromMe: true, kind: .photo, photoPath: path, date: Date(timeIntervalSince1970: envelope.ts), readAt: Date()))
+        append(Message(id: envelope.id, fromMe: true, kind: .photo, photoPath: path,
+                       date: Date(timeIntervalSince1970: envelope.ts), readAt: Date(), pending: true))
+        enqueue(envelope)
     }
 
-    /// Sends a "thinking of you" heart. Errors land in ``lastError``.
+    /// Sends a "thinking of you" heart.
     func sendPing() {
         guard let envelope = try? makeEnvelope(kind: .ping) else { lastError = SendError.notPaired.errorDescription; return }
-        append(Message(id: envelope.id, fromMe: true, kind: .ping, date: Date(timeIntervalSince1970: envelope.ts), readAt: Date()))
-        Task {
-            do { try await publish(envelope) } catch { lastError = error.localizedDescription }
-        }
+        append(Message(id: envelope.id, fromMe: true, kind: .ping, date: Date(timeIntervalSince1970: envelope.ts),
+                       readAt: Date(), pending: true))
+        enqueue(envelope)
     }
 
-    /// Reacts to one of the partner's messages with an emoji. Errors land in ``lastError``.
+    /// Reacts to one of the partner's messages with an emoji (best effort).
     func react(_ emoji: String, to message: Message) {
-        guard let envelope = try? makeEnvelope(kind: .reaction, text: emoji, target: message.id) else { return }
-        Task {
-            do { try await publish(envelope) } catch { lastError = error.localizedDescription }
-        }
+        if let i = messages.firstIndex(where: { $0.id == message.id }) { messages[i].reaction = emoji; save() }
+        control(.reaction, text: emoji, target: message.id)
     }
 
     /// Shares this Mac's location rounded to 2 decimals (about 1 km), at most every 30 minutes.
     func shareLocation(_ coordinate: CLLocationCoordinate2D) {
         guard pairing != nil, !locationSendInFlight, CLLocationCoordinate2DIsValid(coordinate) else { return }
         if let last = lastLocationSentAt, Date().timeIntervalSince(last) < Self.locationInterval { return }
-        let lat = (coordinate.latitude * 100).rounded() / 100
-        let lon = (coordinate.longitude * 100).rounded() / 100
         guard var envelope = try? makeEnvelope(kind: .location) else { return }
-        envelope.lat = lat
-        envelope.lon = lon
+        envelope.lat = (coordinate.latitude * 100).rounded() / 100
+        envelope.lon = (coordinate.longitude * 100).rounded() / 100
         locationSendInFlight = true
         Task {
             defer { locationSendInFlight = false }
@@ -269,7 +334,7 @@ final class Messenger {
                 lastLocationSentAt = Date()
                 save()
             } catch {
-                lastError = error.localizedDescription
+                // Not worth a warning: the next update will try again.
             }
         }
     }
@@ -288,15 +353,139 @@ final class Messenger {
                         kind: kind, ts: Date().timeIntervalSince1970, text: text, target: target)
     }
 
+    /// Fire-and-forget control envelopes (acks, resend requests, hello, reactions).
+    private func control(_ kind: Message.Kind, text: String? = nil, target: String? = nil) {
+        guard let envelope = try? makeEnvelope(kind: kind, text: text, target: target) else { return }
+        Task { try? await publish(envelope) }
+    }
+
+    func sayHello(reply: Bool) {
+        saidHelloTo = pairing?.topic
+        save()
+        control(.hello, text: reply ? "back" : "hi")
+    }
+
+    // MARK: Outbox
+
+    private func enqueue(_ envelope: Envelope) {
+        outbox.append(Outgoing(envelope: envelope))
+        save()
+        Task { await flushOutbox() }
+    }
+
+    /// Publishes whatever is due: never published, or unconfirmed for too long.
+    /// Stops at the first network failure (it'll try again on the next tick or reconnect).
+    func flushOutbox() async {
+        guard !flushing, pairing != nil else { return }
+        flushing = true
+        defer { flushing = false }
+        let now = Date()
+        // Give up on very old ones.
+        let expired = outbox.filter { now.timeIntervalSince1970 - $0.envelope.ts > Self.giveUpAfter }
+        if !expired.isEmpty {
+            outbox.removeAll { now.timeIntervalSince1970 - $0.envelope.ts > Self.giveUpAfter }
+            for out in expired { updateMessage(out.envelope.id) { $0.pending = false } }
+            save()
+        }
+        for out in outbox {
+            let retry = out.envelope.kind == .photo ? Self.photoRetry : Self.messageRetry
+            guard out.publishedAt.map({ now.timeIntervalSince($0) >= retry }) ?? true else { continue }
+            do {
+                if out.envelope.kind == .photo {
+                    guard let path = messages.first(where: { $0.id == out.envelope.id })?.photoPath,
+                          let jpeg = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+                        outbox.removeAll { $0.envelope.id == out.envelope.id }
+                        continue
+                    }
+                    try await uploadPhoto(jpeg, envelope: out.envelope)
+                } else {
+                    try await publish(out.envelope)
+                }
+                if let i = outbox.firstIndex(where: { $0.envelope.id == out.envelope.id }) {
+                    outbox[i].publishedAt = Date()
+                    outbox[i].attempts += 1
+                }
+                updateMessage(out.envelope.id) { $0.pending = false }
+                if lastError != nil { lastError = nil }
+                save()
+            } catch SendError.rateLimited {
+                lastError = SendError.rateLimited.errorDescription
+                return
+            } catch SendError.server(let code) where (400..<500).contains(code) && code != 408 {
+                // The relay refuses this one for good (e.g. too large): stop retrying it.
+                outbox.removeAll { $0.envelope.id == out.envelope.id }
+                updateMessage(out.envelope.id) { $0.pending = false }
+                lastError = SendError.server(code).errorDescription
+                save()
+            } catch {
+                return      // offline or the relay is down: try again later
+            }
+        }
+    }
+
+    private func tick() async {
+        // A stream that has said nothing (not even a keepalive) for too long is dead.
+        if streamTask != nil, Date().timeIntervalSince(lastActivity) > Self.silenceLimit { reconnect() }
+        await flushOutbox()
+    }
+
+    /// Reconnects right after the Mac wakes up or the network comes back.
+    private func watchSystem() {
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reconnect() }
+            }
+        }
+        if pathMonitor == nil {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                let online = path.status == .satisfied
+                Task { @MainActor in self?.networkChanged(online: online) }
+            }
+            monitor.start(queue: DispatchQueue(label: "bassotto.network"))
+            pathMonitor = monitor
+        }
+    }
+
+    private func networkChanged(online: Bool) {
+        defer { wasOnline = online }
+        if online, wasOnline == false { reconnect() }
+    }
+
+    // MARK: Relay
+
+    private func sealedBody(_ envelope: Envelope) throws -> String {
+        guard let pairing else { throw SendError.notPaired }
+        return try pairing.seal(JSONEncoder().encode(envelope)).base64EncodedString()
+    }
+
     private func publish(_ envelope: Envelope) async throws {
         guard let pairing else { throw SendError.notPaired }
-        let body = try pairing.seal(JSONEncoder().encode(envelope)).base64EncodedString()
+        let body = try sealedBody(envelope)
         guard body.utf8.count <= Self.maxBodyBytes else { throw SendError.tooLong }
         var request = URLRequest(url: server.appendingPathComponent(pairing.topic))
         request.httpMethod = "POST"
+        request.timeoutInterval = 30
         request.setValue("no", forHTTPHeaderField: "X-Firebase")
         request.setValue("text/plain", forHTTPHeaderField: "Content-Type")
         let (_, response) = try await session.upload(for: request, from: Data(body.utf8))
+        try Self.check(response)
+    }
+
+    private func uploadPhoto(_ jpeg: Data, envelope: Envelope) async throws {
+        guard let pairing else { throw SendError.notPaired }
+        let blob = try pairing.seal(jpeg)
+        guard blob.count <= Self.maxPhotoBytes + 64 else { throw SendError.photoTooLarge }
+        var request = URLRequest(url: server.appendingPathComponent(pairing.topic))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 90
+        request.setValue("\(UUID().uuidString.lowercased()).bin", forHTTPHeaderField: "Filename")
+        request.setValue(try sealedBody(envelope), forHTTPHeaderField: "X-Message")
+        request.setValue("no", forHTTPHeaderField: "X-Firebase")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let (_, response) = try await session.upload(for: request, from: blob)
         try Self.check(response)
     }
 
@@ -327,22 +516,27 @@ final class Messenger {
             do {
                 var components = URLComponents(url: server.appendingPathComponent("\(pairing.topic)/json"), resolvingAgainstBaseURL: false)!
                 components.queryItems = [URLQueryItem(name: "since", value: lastEventID ?? "12h")]
-                let (bytes, response) = try await session.bytes(from: components.url!)
+                var request = URLRequest(url: components.url!)
+                request.timeoutInterval = Self.silenceLimit
+                let (bytes, response) = try await session.bytes(for: request)
                 try Self.check(response)
                 isConnected = true
+                lastActivity = Date()
+                Task { await flushOutbox() }
                 for try await line in bytes.lines {
                     if Task.isCancelled { break }
+                    lastActivity = Date()
                     await handle(line: line, pairing: pairing)
                 }
             } catch {
                 if Task.isCancelled { break }
             }
+            if Task.isCancelled { break }
             isConnected = false
             if Date().timeIntervalSince(opened) > 30 { backoff = 1 }
             try? await Task.sleep(for: .seconds(backoff))
             backoff = min(backoff * 2, 60)
         }
-        isConnected = false
     }
 
     private func handle(line: String, pairing: Pairing) async {
@@ -368,31 +562,59 @@ final class Messenger {
                 partnerSharedLocation = SharedLocation(lat: lat, lon: lon, date: sent)
             }
         case .reaction:
-            if let target = envelope.target, let i = messages.firstIndex(where: { $0.id == target }) {
-                messages[i].reaction = envelope.text
+            if let target = envelope.target { updateMessage(target) { $0.reaction = envelope.text } }
+        case .ack:
+            guard let target = envelope.target else { return }
+            outbox.removeAll { $0.envelope.id == target }
+            updateMessage(target) { $0.pending = false; if $0.deliveredAt == nil { $0.deliveredAt = sent } }
+        case .resend:
+            guard let target = envelope.target else { return }
+            if let i = outbox.firstIndex(where: { $0.envelope.id == target }) {
+                outbox[i].publishedAt = nil
+            } else if let mine = messages.first(where: { $0.id == target && $0.fromMe && $0.kind == .photo }) {
+                outbox.append(Outgoing(envelope: Envelope(id: mine.id, from: pairing.deviceID, name: Pairing.displayName,
+                                                          kind: .photo, ts: mine.date.timeIntervalSince1970)))
             }
+            Task { await flushOutbox() }
+        case .hello:
+            onHello(envelope.name)
+            if envelope.text == "hi" || saidHelloTo != pairing.topic { sayHello(reply: true) }
         case .text, .ping:
-            guard !messages.contains(where: { $0.id == envelope.id }) else { return }
-            let message = Message(id: envelope.id, fromMe: false, kind: envelope.kind, text: envelope.text, date: sent)
-            append(message)
-            onReceive(message)
-        case .photo:
-            guard !messages.contains(where: { $0.id == envelope.id }) else { return }
-            var message = Message(id: envelope.id, fromMe: false, kind: .photo, date: sent)
-            if let link = event.attachment.flatMap({ URL(string: $0.url) }) {
-                do {
-                    let (data, response) = try await session.data(from: link)
-                    try Self.check(response)
-                    message.photoPath = try savePhoto(try pairing.open(data), id: envelope.id, date: sent)
-                } catch {
-                    message.text = "This photo expired before it arrived."
-                }
-            } else {
-                message.text = "This photo expired before it arrived."
+            if !messages.contains(where: { $0.id == envelope.id }) {
+                let message = Message(id: envelope.id, fromMe: false, kind: envelope.kind, text: envelope.text, date: sent)
+                append(message)
+                onReceive(message)
             }
-            guard !messages.contains(where: { $0.id == envelope.id }) else { return }
-            append(message)
-            onReceive(message)
+            control(.ack, target: envelope.id)        // also for duplicates, so the sender stops
+        case .photo:
+            if let existing = messages.first(where: { $0.id == envelope.id }), existing.photoPath != nil {
+                control(.ack, target: envelope.id)
+                return
+            }
+            var photoPath: String?
+            if let link = event.attachment.flatMap({ URL(string: $0.url) }) {
+                if let (data, response) = try? await session.data(from: link),
+                   (try? Self.check(response)) != nil,
+                   let jpeg = try? pairing.open(data) {
+                    photoPath = try? savePhoto(jpeg, id: envelope.id, date: sent)
+                }
+            }
+            if let photoPath {
+                if messages.contains(where: { $0.id == envelope.id }) {
+                    updateMessage(envelope.id) { $0.photoPath = photoPath; $0.text = nil; $0.readAt = nil }
+                } else {
+                    append(Message(id: envelope.id, fromMe: false, kind: .photo, photoPath: photoPath, date: sent))
+                }
+                if let message = messages.first(where: { $0.id == envelope.id }) { onReceive(message) }
+                control(.ack, target: envelope.id)
+            } else {
+                // Expired on the relay (her Mac was asleep too long): ask for it again.
+                if !messages.contains(where: { $0.id == envelope.id }) {
+                    append(Message(id: envelope.id, fromMe: false, kind: .photo,
+                                   text: "A photo is on its way…", date: sent))
+                }
+                control(.resend, target: envelope.id)
+            }
         }
     }
 
@@ -445,6 +667,14 @@ final class Messenger {
         var partnerLastSeen: Date?
         var partnerLocation: SharedLocation?
         var lastLocationSentAt: Date?
+        var outbox: [Outgoing]?
+        var saidHelloTo: String?
+    }
+
+    private func updateMessage(_ id: String, _ change: (inout Message) -> Void) {
+        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        change(&messages[i])
+        save()
     }
 
     private func append(_ message: Message) {
@@ -463,12 +693,14 @@ final class Messenger {
         partnerLastSeen = stored.partnerLastSeen
         partnerSharedLocation = stored.partnerLocation
         lastLocationSentAt = stored.lastLocationSentAt
+        outbox = stored.outbox ?? []
+        saidHelloTo = stored.saidHelloTo
     }
 
     private func save() {
         let stored = Stored(messages: messages, lastEventID: lastEventID, partnerName: partnerName,
                             partnerLastSeen: partnerLastSeen, partnerLocation: partnerSharedLocation,
-                            lastLocationSentAt: lastLocationSentAt)
+                            lastLocationSentAt: lastLocationSentAt, outbox: outbox, saidHelloTo: saidHelloTo)
         do {
             try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(stored).write(to: storeURL, options: .atomic)

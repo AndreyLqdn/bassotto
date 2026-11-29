@@ -310,6 +310,9 @@ private struct ChatView: View {
                         }
                         row(message)
                             .id(message.id)
+                        if message.fromMe, message.id == lastMineID {
+                            status(message)
+                        }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -318,6 +321,25 @@ private struct ChatView: View {
             .onAppear { scrollToEnd(proxy, animated: false) }
             .onChange(of: messenger.messages.last?.id) { scrollToEnd(proxy, animated: true) }
         }
+    }
+
+    private var lastMineID: String? { messenger.messages.last(where: { $0.fromMe })?.id }
+
+    /// Under my latest message: waiting (offline), sent, or delivered.
+    private func status(_ message: Message) -> some View {
+        Group {
+            if message.pending == true {
+                Label("Waiting for a connection… it'll go by itself", systemImage: "clock")
+            } else if let delivered = message.deliveredAt {
+                Text("Delivered \(delivered.formatted(date: .omitted, time: .shortened))")
+            } else {
+                Text("Sent")
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.trailing, 4)
     }
 
     private func scrollToEnd(_ proxy: ScrollViewProxy, animated: Bool) {
