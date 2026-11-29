@@ -9,7 +9,7 @@ struct BassottoApp: App {
         MenuBarExtra {
             MenuContent(app: appDelegate)
         } label: {
-            MenuBarLabel(focus: appDelegate.focus)
+            MenuBarLabel(focus: appDelegate.focus, oneThing: appDelegate.oneThing, settings: appDelegate.settings)
         }
     }
 }
@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let location = LocationProvider()
     lazy var stage = StageController(settings: settings, focus: focus)
     lazy var companion = Companion(stage: stage, settings: settings, focus: focus, oneThing: oneThing)
+    lazy var status = StatusPopover(app: self)
     lazy var dashboard = DashboardWindow { [unowned self] in
         DashboardView(app: self)
     }
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stage.stats = stats
         stage.oneThingText = { [unowned self] in oneThing.taskDone ? nil : oneThing.task }
         stage.onBadgeClick = { [unowned self] in dashboard.show(section: .messages) }
+        stage.onBarClick = { [unowned self] anchor in status.toggle(from: anchor) }
         stage.start()
 
         // Open at login is on by default (she can turn it off in Settings).
@@ -56,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         messenger.onReceive = { [unowned self] message in received(message) }
         messenger.onHello = { [unowned self] name in
+            // Just paired: share the approximate location (on by default) for the distance.
+            if settings.shareLocation { location.requestAndStart() }
             stage.dog?.burstHearts()
             stage.dog?.wag(times: 5)
             stage.dog?.say(name.map { "Connected with \($0)! 🎉" } ?? "Connected! 🎉", seconds: 5)
@@ -69,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { await weather.refresh() }
             }
         }
-        if location.authorized { location.requestAndStart() }
+        if location.authorized || (settings.shareLocation && messenger.isPaired) { location.requestAndStart() }
 
         if OnboardingWindow.isNeeded { showOnboarding() }
     }
@@ -90,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let from = messenger.partnerName ?? "Your person"
         stage.wakeIfAsleep()
         stage.dog?.wag(times: 5)
-        stage.play("Pop")
+        stage.play("Woof")
         switch message.kind {
         case .ping:
             stage.dog?.burstHearts()
@@ -107,8 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stage.dog?.showHeart(true)
             stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: message.text ?? "",
                        buttons: [.init(title: "Reply", prominent: true) { [unowned self] in dashboard.show(section: .messages) },
-                                 .init(title: "❤️") { [unowned self] in messenger.sendPing() }],
-                       dismissAfter: 20)
+                                 .init(title: "🤍") { [unowned self] in messenger.sendPing() }],
+                       dismissAfter: 20, evenIfQuiet: true)
         default:
             break
         }
@@ -146,19 +150,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// The menu bar icon; while a session runs it also shows the minutes left ("20m").
+/// The menu bar item: the paw, the minutes left while a session runs, and today's one thing.
 private struct MenuBarLabel: View {
     let focus: FocusTimer
+    let oneThing: OneThingStore
+    let settings: AppSettings
+
     var body: some View {
-        if focus.isRunning {
-            let s = focus.secondsLeft
-            HStack(spacing: 4) {
-                Image(systemName: focus.mode == .focus ? "pawprint.fill" : "cup.and.saucer.fill")
+        let task = settings.showOneThing && !oneThing.taskDone ? oneThing.task.map(Self.short) : nil
+        HStack(spacing: 4) {
+            Image(systemName: focus.isRunning && focus.mode == .rest ? "cup.and.saucer.fill" : "pawprint.fill")
+            if focus.isRunning {
+                let s = focus.secondsLeft
                 Text(s >= 60 ? "\((s + 59) / 60)m" : "\(s)s").monospacedDigit()
             }
-        } else {
-            Image(systemName: "pawprint.fill")
+            if let task {
+                Text(focus.isRunning ? "· \(task)" : task)
+            }
         }
+    }
+
+    /// Keeps the menu bar tidy: at most ~28 characters.
+    static func short(_ text: String) -> String {
+        text.count <= 28 ? text : String(text.prefix(26)).trimmingCharacters(in: .whitespaces) + "…"
     }
 }
 

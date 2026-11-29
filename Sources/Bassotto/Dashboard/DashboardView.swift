@@ -89,6 +89,12 @@ private struct DogPane: View {
                             VStack(spacing: 6) {
                                 Circle()
                                     .fill(Color(cgColor: coat.color))
+                                    .overlay {
+                                        if coat == .dapple, let image = Coat.dappleImage {
+                                            Image(nsImage: image).resizable().scaledToFill()
+                                                .frame(width: 34, height: 34).clipShape(Circle())
+                                        }
+                                    }
                                     .frame(width: 34, height: 34)
                                     .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1))
                                     .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: settings.coat == coat ? 3 : 0).padding(-4))

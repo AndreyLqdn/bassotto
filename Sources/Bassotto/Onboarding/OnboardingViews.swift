@@ -157,7 +157,7 @@ struct OnboardingRevealPage: View {
             OnboardingHeader(
                 title: "Surprise! 🐾",
                 subtitle: model.giftOpened
-                    ? "A tiny dachshund, all yours. He'll keep you company on your Dock."
+                    ? "A tiny bassotto, all yours. He'll keep you company on your Dock."
                     : "Someone left a present on your Mac. Click it to open."
             )
             .animation(.easeInOut(duration: 0.25), value: model.giftOpened)
@@ -240,7 +240,7 @@ struct OnboardingCoatPage: View {
             Spacer(minLength: 30)
             OnboardingDogPreview(coat: OnboardingPalette.coat(model.coatIndex), bubble: bubble, width: 270)
                 .animation(.easeInOut(duration: 0.3), value: model.coatIndex)
-            OnboardingHeader(title: "Pick his coat", subtitle: "Every dachshund is a little different. You can change it later.")
+            OnboardingHeader(title: "Pick his coat", subtitle: "Every bassotto is a little different. You can change it later.")
             HStack(spacing: 18) {
                 ForEach(OnboardingPalette.coats.indices, id: \.self) { i in
                     OnboardingSwatch(
@@ -274,15 +274,9 @@ struct OnboardingSwatch: View {
             VStack(spacing: 6) {
                 ZStack {
                     Circle().fill(color)
-                    if dappled {
-                        // A few darker spots, like a dapple coat.
-                        ForEach(0..<4, id: \.self) { i in
-                            let spots: [(CGFloat, CGFloat, CGFloat)] = [(-8, -7, 9), (7, -3, 7), (-3, 8, 6), (9, 9, 5)]
-                            Circle()
-                                .fill(Color(.sRGB, red: 0.45, green: 0.36, blue: 0.31).opacity(0.7))
-                                .frame(width: spots[i].2, height: spots[i].2)
-                                .offset(x: spots[i].0, y: spots[i].1)
-                        }
+                    if dappled, let image = Coat.dappleImage {
+                        Image(nsImage: image).resizable().scaledToFill()
+                            .frame(width: 40, height: 40).clipShape(Circle())
                     }
                     Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
                 }
@@ -395,15 +389,8 @@ struct OnboardingFinishPage: View {
             )
             OnboardingHeader(
                 title: model.trimmedName.isEmpty ? "All set!" : "\(model.trimmedName) is home",
-                subtitle: "He lives on your Dock, by the Trash. Double-click him for quick actions."
+                subtitle: "He lives on your Dock, by the Trash. Click him for quick actions, double-click to start focusing."
             )
-            Toggle("Open at login", isOn: $model.openAtLogin)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.system(size: 13))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
             Spacer(minLength: 4)
         }
         .padding(.horizontal, 40)

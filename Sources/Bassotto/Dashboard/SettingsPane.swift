@@ -116,7 +116,8 @@ struct SettingsPane: View {
 
             Section("Shortcuts") {
                 LabeledContent("Quick thought or one thing", value: "⌃⌥Space")
-                LabeledContent("Quick menu", value: "Double-click him")
+                LabeledContent("Quick menu", value: "Click him")
+                LabeledContent("Start or stop focus", value: "Double-click him")
             }
 
             Section {

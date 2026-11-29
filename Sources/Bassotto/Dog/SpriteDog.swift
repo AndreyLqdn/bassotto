@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import QuartzCore
 
 /// The illustrated dog. Each pose is two images: a LINE layer (outline, eyes, nose) and a
@@ -14,7 +15,7 @@ final class SpriteDog: NSView {
 
     /// Size at scale 1 (points). Sprites are 720×288 px, sharp up to scale 2 on Retina.
     static let baseSize = CGSize(width: 180, height: 94)
-    static let barHeight: CGFloat = 18
+    static let barHeight: CGFloat = 22
 
     static func canvas(scale: CGFloat) -> CGSize {
         CGSize(width: baseSize.width * scale + 40, height: baseSize.height * scale + barHeight + 8 + 44)
@@ -30,6 +31,8 @@ final class SpriteDog: NSView {
     var onDoubleClick: () -> Void = {}
     /// A click on the heart or the polaroid he's holding.
     var onBadgeClick: () -> Void = {}
+    /// A click on the pill under him (timer / one thing): the status popover.
+    var onBarClick: () -> Void = {}
     /// Calmer: no pulsing, swinging or floating hearts.
     var reduceMotion = false
     var mood: Mood = .normal {
@@ -52,6 +55,12 @@ final class SpriteDog: NSView {
     private let muzzleFillMask = CALayer()
     private let muzzleLine = CALayer()
     private var downOnBadge = false
+    private var downOnBar = false
+    /// Frosted-glass backgrounds (the same material as Apple's popovers) for the pill and the bubble.
+    private let barGlass = NSVisualEffectView()
+    private let barHost = NSView()
+    private let bubbleGlass = NSVisualEffectView()
+    private let bubbleHost = NSView()
     private var pendingClick: DispatchWorkItem?
     private let bar = CALayer()
     private let barFill = CALayer()
@@ -114,13 +123,16 @@ final class SpriteDog: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let p = convert(point, from: superview)
         if badgeHit(p) { return self }
+        if !barGlass.isHidden, barGlass.frame.contains(p) { return self }
         return body.frame.insetBy(dx: 6, dy: 2).contains(p) ? self : nil
     }
 
     override func mouseDown(with event: NSEvent) {
         dragStart = NSEvent.mouseLocation
         dragged = false
-        downOnBadge = badgeHit(convert(event.locationInWindow, from: nil))
+        let p = convert(event.locationInWindow, from: nil)
+        downOnBadge = badgeHit(p)
+        downOnBar = !downOnBadge && !barGlass.isHidden && barGlass.frame.contains(p)
     }
 
     private func badgeHit(_ p: CGPoint) -> Bool {
@@ -143,6 +155,7 @@ final class SpriteDog: NSView {
         if dragged { onDragEnd(); return }
         pendingClick?.cancel()
         if downOnBadge { downOnBadge = false; onBadgeClick(); return }
+        if downOnBar { downOnBar = false; onBarClick(); return }
         if event.clickCount >= 2 {
             onDoubleClick()
             return
@@ -170,6 +183,44 @@ final class SpriteDog: NSView {
     }
 
     override func resetCursorRects() { addCursorRect(body.frame, cursor: .openHand) }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyGlassColors()
+    }
+
+    /// System label colours inside the glass, resolved for the current appearance.
+    private func applyGlassColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            barText.foregroundColor = NSColor.labelColor.cgColor
+            bubbleText.foregroundColor = NSColor.labelColor.cgColor
+            ringTrack.strokeColor = NSColor.quaternaryLabelColor.cgColor
+            for glass in [barGlass, bubbleGlass] { glass.layer?.borderColor = NSColor.separatorColor.cgColor }
+        }
+    }
+
+    /// The pill under him (anchor for the status popover).
+    var barAnchor: NSView { barGlass }
+
+    /// The pill and its glass appear and disappear together.
+    private func setBarVisible(_ visible: Bool) {
+        barGlass.isHidden = !visible
+        bar.isHidden = !visible
+    }
+
+    private static func makeGlass(_ glass: NSVisualEffectView, host: NSView, content: CALayer, radius: CGFloat) {
+        glass.material = .popover
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = radius
+        glass.layer?.cornerCurve = .continuous
+        glass.layer?.masksToBounds = true
+        glass.layer?.borderWidth = 0.5
+        host.wantsLayer = true
+        host.layer?.addSublayer(content)
+        glass.addSubview(host)
+    }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
@@ -205,11 +256,16 @@ final class SpriteDog: NSView {
         }
     }
 
-    func setCoat(_ color: CGColor) {
+    /// Paints the coat: a flat colour, or the spotted dapple pattern.
+    func setCoat(_ coat: Coat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fill.backgroundColor = color
-        muzzleFill.backgroundColor = color
+        let pattern = coat == .dapple ? Coat.dapplePattern : nil
+        for layer in [fill, muzzleFill] {
+            layer.backgroundColor = coat.color
+            layer.contents = pattern
+            layer.contentsGravity = .resizeAspectFill
+        }
         CATransaction.commit()
     }
 
@@ -241,45 +297,43 @@ final class SpriteDog: NSView {
 
     private func buildFocusBar(width: CGFloat, canvasWidth: CGFloat) {
         let h = Self.barHeight
-        bar.frame = CGRect(x: (canvasWidth - width) / 2, y: 3, width: width, height: h)
-        bar.cornerRadius = h / 2
-        bar.backgroundColor = CGColor(gray: 1, alpha: 0.94)
-        bar.borderColor = Self.ink
-        bar.borderWidth = 1.5
+        Self.makeGlass(barGlass, host: barHost, content: bar, radius: h / 2)
+        barGlass.frame = CGRect(x: (canvasWidth - width) / 2, y: 3, width: width, height: h)
+        barHost.frame = barGlass.bounds
+        bar.frame = barHost.bounds
         bar.masksToBounds = true
-        bar.isHidden = true
+        addSubview(barGlass)
+        setBarVisible(false)
 
         barFill.anchorPoint = .zero
         barFill.frame = bar.bounds
-        barFill.backgroundColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 0.12)
+        barFill.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.16).cgColor
         bar.addSublayer(barFill)
 
         // Ring ("deloading" clock) at the left of the pill.
-        let d: CGFloat = h - 6
-        let ringRect = CGRect(x: 5, y: 3, width: d, height: d)
+        let d: CGFloat = h - 8
+        let ringRect = CGRect(x: 6, y: 4, width: d, height: d)
         let path = CGPath(ellipseIn: CGRect(origin: .zero, size: ringRect.size).insetBy(dx: 1.2, dy: 1.2), transform: nil)
         for r in [ringTrack, ring] {
             r.frame = ringRect
             r.path = path
             r.fillColor = nil
-            r.lineWidth = 2.4
+            r.lineWidth = 2.2
             r.lineCap = .round
         }
-        ringTrack.strokeColor = CGColor(srgbRed: 0.20, green: 0.19, blue: 0.19, alpha: 0.15)
-        ring.strokeColor = Self.ink
+        ring.strokeColor = NSColor.systemOrange.cgColor
         // Start at 12 o'clock and empty clockwise.
         ring.transform = CATransform3DConcat(CATransform3DMakeRotation(.pi / 2, 0, 0, 1), CATransform3DMakeScale(-1, 1, 1))
         bar.addSublayer(ringTrack)
         bar.addSublayer(ring)
 
-        barText.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)
+        barText.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
         barText.truncationMode = .end
-        barText.fontSize = 11
-        barText.foregroundColor = Self.ink
+        barText.fontSize = 11.5
         barText.alignmentMode = .center
-        barText.frame = CGRect(x: 0, y: (h - 14) / 2, width: width, height: 14)
+        barText.frame = CGRect(x: 0, y: (h - 15) / 2, width: width, height: 15)
         bar.addSublayer(barText)
-        layer?.addSublayer(bar)
+        applyGlassColors()
     }
 
     /// Sizes the pill to its text (between a minimum and the window width).
@@ -287,13 +341,15 @@ final class SpriteDog: NSView {
         let h = Self.barHeight
         let font = barText.font as! NSFont
         let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
-        let lead: CGFloat = showRing ? h + 2 : 10
+        let lead: CGFloat = showRing ? h + 1 : 12
         let canvasWidth = bounds.width
-        let width = min(max(showRing ? 140 : 60, lead + textWidth + 12), canvasWidth - 8)
+        let width = min(max(showRing ? 120 : 60, lead + textWidth + 14), canvasWidth - 8)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        bar.frame = CGRect(x: (canvasWidth - width) / 2, y: 3, width: width, height: h)
-        barText.frame = CGRect(x: lead, y: (h - 14) / 2, width: width - lead - 8, height: 14)
+        barGlass.frame = CGRect(x: ((canvasWidth - width) / 2).rounded(), y: 3, width: width, height: h)
+        barHost.frame = barGlass.bounds
+        bar.frame = barHost.bounds
+        barText.frame = CGRect(x: lead, y: (h - 15) / 2, width: width - lead - 10, height: 15)
         barText.alignmentMode = showRing ? .left : .center
         barText.string = text
         ringTrack.isHidden = !showRing
@@ -308,13 +364,13 @@ final class SpriteDog: NSView {
         barFill.removeAnimation(forKey: "drain")
         ring.removeAnimation(forKey: "unwind")
         layoutBar(text: text, ring: false)
-        bar.isHidden = false
+        setBarVisible(true)
     }
 
     /// Shows the bar and lets Core Animation empty the fill and the ring over `remaining` seconds.
     func showFocusBar(total: TimeInterval, remaining: TimeInterval) {
         layoutBar(text: (barText.string as? String) ?? "", ring: true)
-        bar.isHidden = false
+        setBarVisible(true)
         let fraction = CGFloat(remaining / max(total, 1))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -341,17 +397,17 @@ final class SpriteDog: NSView {
     /// The time left (and her one thing), written inside the bar ("24:12 · Finish the deck").
     func setFocusText(_ text: String) {
         guard (barText.string as? String) != text else { return }
-        let oldWidth = bar.frame.width
+        let oldWidth = barGlass.frame.width
         let drain = barFill.animation(forKey: "drain")
         layoutBar(text: text, ring: true)
         // Keep the draining fill proportional if the pill changed width.
-        if bar.frame.width != oldWidth, drain != nil, let p = barFill.presentation() {
+        if barGlass.frame.width != oldWidth, drain != nil, let p = barFill.presentation() {
             let fraction = p.bounds.width / max(oldWidth, 1)
             let remaining = (ring.animation(forKey: "unwind") as? CABasicAnimation).map { a in
                 max(0, a.duration - (CACurrentMediaTime() - a.beginTime))
             } ?? 0
             let d = CABasicAnimation(keyPath: "bounds.size.width")
-            d.fromValue = bar.frame.width * fraction
+            d.fromValue = barGlass.frame.width * fraction
             d.toValue = 0
             d.duration = remaining
             barFill.add(d, forKey: "drain")
@@ -361,7 +417,7 @@ final class SpriteDog: NSView {
     func hideFocusBar() {
         barFill.removeAnimation(forKey: "drain")
         ring.removeAnimation(forKey: "unwind")
-        bar.isHidden = true
+        setBarVisible(false)
     }
 
     // MARK: Hearts and polaroid (something arrived for her)
@@ -569,23 +625,19 @@ final class SpriteDog: NSView {
     // MARK: Bubble
 
     private func buildBubble() {
-        bubble.backgroundColor = CGColor(gray: 1, alpha: 0.96)
-        bubble.borderColor = Self.ink
-        bubble.borderWidth = 1.5
-        bubble.cornerRadius = 10
-        bubbleText.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        Self.makeGlass(bubbleGlass, host: bubbleHost, content: bubble, radius: 11)
+        bubbleText.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         bubbleText.fontSize = 12
-        bubbleText.foregroundColor = Self.ink
         bubbleText.alignmentMode = .center
+        bubbleText.isWrapped = true
         bubble.addSublayer(bubbleText)
-        bubble.opacity = 0
-        layer?.addSublayer(bubble)
+        bubbleGlass.layer?.opacity = 0
+        addSubview(bubbleGlass)
     }
 
-    /// A short message above his head, fading out after `seconds`.
     /// Long lines wrap onto a second line, and the bubble always stays inside the window.
     func say(_ text: String, seconds: TimeInterval = 2.5) {
-        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
         let maxWidth = bounds.width - 8
         let one = (text as NSString).size(withAttributes: [.font: font]).width + 18
         let width = one <= maxWidth ? one : min(maxWidth, one / 2 + 30)   // two balanced lines
@@ -598,17 +650,19 @@ final class SpriteDog: NSView {
         let y = min(body.frame.maxY - size.height * 0.08, bounds.height - height - 2)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        bubble.frame = CGRect(x: x, y: y, width: width, height: height)
-        bubbleText.isWrapped = true
+        bubbleGlass.frame = CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
+        bubbleHost.frame = bubbleGlass.bounds
+        bubble.frame = bubbleHost.bounds
         bubbleText.string = text
         bubbleText.frame = CGRect(x: 9, y: 4, width: width - 18, height: textHeight)
         CATransaction.commit()
-        bubble.removeAllAnimations()
+        guard let glassLayer = bubbleGlass.layer else { return }
+        glassLayer.removeAllAnimations()
         let fade = CAKeyframeAnimation(keyPath: "opacity")
         fade.values = [0, 1, 1, 0]
         fade.keyTimes = [0, 0.08, 0.85, 1]
         fade.duration = seconds
-        bubble.add(fade, forKey: "say")
+        glassLayer.add(fade, forKey: "say")
     }
 
     /// Zs drifting up from his head while he sleeps.
@@ -658,7 +712,51 @@ enum Coat: String, CaseIterable, Identifiable {
         case .red: CGColor(srgbRed: 0.82, green: 0.52, blue: 0.30, alpha: 1)
         case .chocolate: CGColor(srgbRed: 0.50, green: 0.34, blue: 0.25, alpha: 1)
         case .black: CGColor(srgbRed: 0.36, green: 0.33, blue: 0.32, alpha: 1)
-        case .dapple: CGColor(srgbRed: 0.72, green: 0.64, blue: 0.58, alpha: 1)
+        case .dapple: CGColor(srgbRed: 0.80, green: 0.73, blue: 0.66, alpha: 1)
         }
+    }
+
+    /// A dapple coat: a light silvery-tan base with irregular chocolate patches of all sizes
+    /// and a few lighter flecks, softly blurred. Seeded, so he always has the same spots.
+    /// Drawn at the sprites' size (720×376) so it lines up with the fill mask.
+    static let dapplePattern: CGImage? = {
+        let w = 720, h = 376
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: 0.84, green: 0.78, blue: 0.71, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        var seed: UInt64 = 0xBA55_0770
+        func rnd() -> CGFloat {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return CGFloat((seed >> 33) % 10_000) / 10_000
+        }
+        // Irregular patches: clusters of overlapping ellipses.
+        func patch(_ color: CGColor, count: Int, radius: ClosedRange<CGFloat>) {
+            ctx.setFillColor(color)
+            for _ in 0..<count {
+                let cx = rnd() * CGFloat(w), cy = rnd() * CGFloat(h)
+                let r = radius.lowerBound + rnd() * (radius.upperBound - radius.lowerBound)
+                for _ in 0..<Int(2 + rnd() * 4) {
+                    let rx = r * (0.5 + rnd() * 0.7), ry = r * (0.4 + rnd() * 0.6)
+                    let ox = (rnd() - 0.5) * r * 1.3, oy = (rnd() - 0.5) * r * 1.0
+                    ctx.fillEllipse(in: CGRect(x: cx + ox - rx, y: cy + oy - ry, width: rx * 2, height: ry * 2))
+                }
+            }
+        }
+        patch(CGColor(srgbRed: 0.55, green: 0.42, blue: 0.33, alpha: 0.55), count: 26, radius: 10...30)  // soft brown
+        patch(CGColor(srgbRed: 0.40, green: 0.29, blue: 0.22, alpha: 0.85), count: 34, radius: 5...16)   // chocolate
+        patch(CGColor(srgbRed: 0.31, green: 0.23, blue: 0.18, alpha: 0.9), count: 22, radius: 2.5...7)   // small dark dots
+        patch(CGColor(srgbRed: 0.93, green: 0.89, blue: 0.84, alpha: 0.7), count: 14, radius: 4...10)    // light flecks
+        guard let sharp = ctx.makeImage() else { return nil }
+        // Soften the edges a little, like fur.
+        let input = CIImage(cgImage: sharp)
+        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: 1.6).cropped(to: input.extent)
+        return CIContext().createCGImage(blurred, from: input.extent) ?? sharp
+    }()
+
+    /// The pattern as an image for SwiftUI swatches.
+    static var dappleImage: NSImage? {
+        dapplePattern.map { NSImage(cgImage: $0, size: CGSize(width: $0.width, height: $0.height)) }
     }
 }

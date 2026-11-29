@@ -26,6 +26,12 @@ struct OnboardingDog: View {
             if let line = OnboardingSprites.line, let fill = OnboardingSprites.fill {
                 Rectangle()
                     .fill(coat)
+                    .overlay {
+                        // The dapple coat is spotted, not a flat colour.
+                        if coat == OnboardingPalette.coat(4), let image = Coat.dappleImage {
+                            Image(nsImage: image).resizable().scaledToFill()
+                        }
+                    }
                     .mask(Image(nsImage: fill).resizable().interpolation(.high).scaledToFit())
                 Image(nsImage: line).resizable().interpolation(.high).scaledToFit()
             } else {

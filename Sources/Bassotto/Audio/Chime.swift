@@ -27,6 +27,7 @@ final class Chime {
     private lazy var startBuffer = Chime.renderStart()
     private lazy var alarmBuffer = Chime.renderAlarm()
     private lazy var popBuffer = Chime.renderPop()
+    private lazy var woofBuffer = Chime.renderWoof()
 
     init() {}
 
@@ -40,6 +41,9 @@ final class Chime {
 
     /// Tiny "boop" (~0.12 s) for saying hi to the dog.
     func softPop() { play(popBuffer) }
+
+    /// A small, soft "wuf": something arrived from your person.
+    func woof() { play(woofBuffer) }
 
     /// Stops whatever is playing with a 50 ms fade to avoid clicks.
     func stop() {
@@ -150,6 +154,38 @@ final class Chime {
         return makeBuffer(samples)
     }
 
+    /// A little dog's soft "wuf" (~0.24 s): a breathy puff, then a voiced bark whose pitch
+    /// jumps up and falls away, with harmonics shaped like an "oo" vowel.
+    private static func renderWoof() -> AVAudioPCMBuffer? {
+        let duration = 0.24
+        let count = Int(duration * sampleRate)
+        var samples = [Float](repeating: 0, count: count)
+        var phase = 0.0
+        var noiseLP = 0.0
+        var seed: UInt32 = 0x9E3779B9
+        for n in 0..<count {
+            let t = Double(n) / sampleRate
+            // Pitch: 470 Hz up to ~620 Hz in 35 ms, then down to ~360 Hz.
+            let freq = t < 0.035 ? 470 + 150 * (t / 0.035) : 360 + 260 * exp(-(t - 0.035) / 0.07)
+            phase += 2 * .pi * freq / sampleRate
+            // Harmonics weighted by a soft formant around 850 Hz (an "oo"/"uf" vowel).
+            var voiced = 0.0
+            for k in 1...9 {
+                let fk = freq * Double(k)
+                let formant = exp(-pow((fk - 850) / 520, 2)) + 0.35 * exp(-pow((fk - 2300) / 600, 2))
+                voiced += sin(phase * Double(k)) * formant / Double(k).squareRoot()
+            }
+            let voicedEnv = min(max(t - 0.012, 0) / 0.012, 1) * exp(-max(t - 0.06, 0) / 0.055)
+            // Breathy "w" at the start: low-passed noise for the first ~30 ms.
+            seed = seed &* 1664525 &+ 1013904223
+            let white = Double(Int32(bitPattern: seed)) / Double(Int32.max)
+            noiseLP += 0.18 * (white - noiseLP)
+            let breathEnv = min(t / 0.004, 1) * exp(-t / 0.022)
+            samples[n] = Float(0.55 * voiced * voicedEnv + 0.9 * noiseLP * breathEnv)
+        }
+        return makeBuffer(samples)
+    }
+
     /// Additive "kalimba / marimba" voice: inharmonic partials with fast attack and
     /// exponential decay (higher partials die faster), plus a slightly detuned copy of
     /// the fundamental for warmth. `shape` is an overall gain envelope over time.
@@ -202,7 +238,7 @@ final class Chime {
 
     /// Rendered buffers by name, for offline checks (no engine involved).
     static func renderAllForTesting() -> [(String, AVAudioPCMBuffer)] {
-        [("start", renderStart()), ("alarm", renderAlarm()), ("softPop", renderPop())]
+        [("start", renderStart()), ("alarm", renderAlarm()), ("softPop", renderPop()), ("woof", renderWoof())]
             .compactMap { name, buf in buf.map { (name, $0) } }
     }
 }

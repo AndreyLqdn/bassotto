@@ -1,6 +1,6 @@
 # Bassotto
 
-A dachshund who lives on your Mac. He rests on your Dock near the Trash (or wherever you drag
+A bassotto who lives on your Mac. He rests on your Dock near the Trash (or wherever you drag
 him), blinks and wags while you work, runs your focus sessions, counts your typing, and falls
 asleep when you step away.
 

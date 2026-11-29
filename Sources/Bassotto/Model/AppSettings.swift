@@ -121,7 +121,7 @@ final class AppSettings {
         meetingHeadsUp = defaults.object(forKey: "meetingHeadsUp") as? Bool ?? false
         showOneThing = defaults.object(forKey: "showOneThing") as? Bool ?? true
         meetingLeadMinutes = Self.int(defaults, "meetingLeadMinutes", 5)
-        shareLocation = defaults.object(forKey: "shareLocation") as? Bool ?? false
+        shareLocation = defaults.object(forKey: "shareLocation") as? Bool ?? true
         let scale = defaults.double(forKey: "dogScale")
         dogScale = scale > 0 ? scale : 1
         if let xy = defaults.array(forKey: "customOrigin") as? [Double], xy.count == 2 {

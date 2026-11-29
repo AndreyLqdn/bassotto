@@ -25,6 +25,8 @@ final class StageController: NSObject {
     @ObservationIgnored var onTap: () -> Void = {}
     /// A click on the heart or the polaroid he's holding: open the chat.
     @ObservationIgnored var onBadgeClick: () -> Void = {}
+    /// A click on the pill under him: the status popover (timer, one thing, focus mode).
+    @ObservationIgnored var onBarClick: (NSView) -> Void = { _ in }
     /// Today's one thing (shown in the pill under him), nil when there's none or it's done.
     @ObservationIgnored var oneThingText: () -> String? = { nil }
     @ObservationIgnored private var shownNote: String?
@@ -89,12 +91,13 @@ final class StageController: NSObject {
             self.focus.toggle(minutes: self.settings.focusMinutes)
         }
         dog.onBadgeClick = { [weak self] in self?.onBadgeClick() }
+        dog.onBarClick = { [weak self, weak dog] in if let dog { self?.onBarClick(dog.barAnchor) } }
         dog.reduceMotion = settings.reduceMotion
         dog.setAccessory(settings.accessory == .none ? nil : settings.accessory.rawValue)
         if let old = self.dog { dog.mood = old.mood }
         shownNote = nil
         dog.onDragEnd = { [weak self] in self?.settings.customOrigin = self?.panel?.frame.origin }
-        dog.setCoat(settings.coat.color)
+        dog.setCoat(settings.coat)
         let bottomLeft = panel.frame.origin
         panel.setContentSize(dog.frame.size)
         panel.setFrameOrigin(bottomLeft)
@@ -326,6 +329,7 @@ final class StageController: NSObject {
         case "Pop": chime.softPop()
         case "Tink": chime.start()
         case "Glass": chime.alarm()
+        case "Woof": chime.woof()
         default: NSSound(named: NSSound.Name(name))?.play()
         }
     }
@@ -369,7 +373,7 @@ final class StageController: NSObject {
         if isVisible { place(); panel?.orderFrontRegardless() } else { panel?.orderOut(nil) }
     }
 
-    func applyCoat() { dog?.setCoat(settings.coat.color) }
+    func applyCoat() { dog?.setCoat(settings.coat) }
 
     func applyAccessory() { dog?.setAccessory(settings.accessory == .none ? nil : settings.accessory.rawValue) }
 

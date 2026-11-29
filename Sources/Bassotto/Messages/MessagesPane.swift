@@ -173,13 +173,13 @@ private struct ChatView: View {
     @State private var dropTargeted = false
     @State private var confirmUnpair = false
     @State private var showCode = false
+    @State private var showSettings = false
 
     private static let reactions = ["❤️", "😂", "😮", "😢", "👍"]
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            settingsRow
             Divider()
             transcript
             Divider()
@@ -254,28 +254,44 @@ private struct ChatView: View {
                     .padding(.vertical, 5)
                     .background(Capsule().fill(.quaternary))
             }
+            Button { showSettings.toggle() } label: {
+                Image(systemName: "info.circle").font(.title3)
+            }
+            .buttonStyle(.borderless)
+            .help("Chat settings")
+            .popover(isPresented: $showSettings, arrowEdge: .bottom) { chatSettings }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
 
-    private var settingsRow: some View {
-        HStack {
-            Toggle("Share my approximate location", isOn: $shareLocation)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.caption)
-                .help("Rounded to about 1 km, so only the distance between you is shown.")
-            Spacer()
-            Button("Pairing code") { showCode = true }
-                .buttonStyle(.link)
-                .font(.caption)
-            Button("Unpair…") { confirmUnpair = true }
-                .buttonStyle(.link)
-                .font(.caption)
+    /// The ⓘ popover: a few chat settings, Apple style.
+    private var chatSettings: some View {
+        Form {
+            Section {
+                TextField("Your name", text: Binding(get: { Pairing.displayName }, set: { Pairing.displayName = $0 }))
+                Toggle("Share my approximate location", isOn: $shareLocation)
+            } footer: {
+                Text("Your name is what they see. The location is rounded to about 1 km: only the distance between you is shown.")
+            }
+            Section {
+                LabeledContent("Connection") {
+                    Label(messenger.isConnected ? "Connected" : "Reconnecting…", systemImage: messenger.isConnected ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
+                        .foregroundStyle(messenger.isConnected ? .green : .secondary)
+                }
+                if messenger.waitingCount > 0 {
+                    LabeledContent("Waiting to send", value: "\(messenger.waitingCount)")
+                }
+                LabeledContent("Privacy", value: "End-to-end encrypted")
+            }
+            Section {
+                Button("Show pairing code") { showSettings = false; showCode = true }
+                Button("Unpair this Mac…", role: .destructive) { showSettings = false; confirmUnpair = true }
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
+        .formStyle(.grouped)
+        .frame(width: 340)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var initial: String {
@@ -410,7 +426,7 @@ private struct ChatView: View {
         switch message.kind {
         case .ping:
             VStack(spacing: 2) {
-                Text("💛").font(.system(size: 40))
+                Text("🤍").font(.system(size: 40))
                 Text(message.fromMe ? "You sent a heart" : "Thinking of you")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -442,33 +458,36 @@ private struct ChatView: View {
                     .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                Button(action: pickPhoto) {
-                    Image(systemName: "photo.on.rectangle.angled").font(.title3)
-                }
-                .buttonStyle(.borderless)
-                .help("Send a photo")
+            // Messages-style bar: every control is 30 pt tall and centred on the field's first line.
+            HStack(alignment: .center, spacing: 10) {
+                composerButton("photo.on.rectangle.angled", help: "Send a photo", action: pickPhoto)
 
-                TextField("Message", text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...5)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.quaternary))
-                    .onSubmit(sendDraft)
-
-                if sending {
-                    ProgressView().controlSize(.small).padding(.bottom, 4)
+                HStack(spacing: 6) {
+                    TextField("Message", text: $draft, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...5)
+                        .onSubmit(sendDraft)
+                    if sending { ProgressView().controlSize(.small) }
+                    Button { messenger.sendPing() } label: {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.pink)
+                            .frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Send a heart")
                 }
-
-                Button { messenger.sendPing() } label: {
-                    Image(systemName: "heart.fill").font(.title3).foregroundStyle(.pink)
-                }
-                .buttonStyle(.borderless)
-                .help("Send a heart")
+                .padding(.leading, 12)
+                .padding(.trailing, 6)
+                .padding(.vertical, 5)
+                .frame(minHeight: 30)
+                .background(Capsule().fill(Color(nsColor: .textBackgroundColor)))
+                .overlay(Capsule().strokeBorder(.quaternary))
 
                 Button(action: sendDraft) {
-                    Image(systemName: "arrow.up.circle.fill").font(.title2)
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 24))
+                        .frame(width: 30, height: 30)
                 }
                 .buttonStyle(.borderless)
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -476,6 +495,17 @@ private struct ChatView: View {
             }
         }
         .padding(12)
+    }
+
+    private func composerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+        }
+        .buttonStyle(.borderless)
+        .help(help)
     }
 
     private func sendDraft() {
