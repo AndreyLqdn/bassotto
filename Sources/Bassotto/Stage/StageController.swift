@@ -418,7 +418,9 @@ final class StageController: NSObject {
         }
         walking = true
         let fromRight = home.x + panel.frame.width / 2 >= screen.frame.midX
-        let start = fromRight ? screen.frame.maxX + 10 : screen.frame.minX - panel.frame.width - 10
+        // Start with his head already peeking in from the edge, so he shows up right away.
+        let peek: CGFloat = 70
+        let start = fromRight ? screen.frame.maxX - peek : screen.frame.minX - panel.frame.width + peek
         panel.setFrameOrigin(CGPoint(x: start, y: home.y))
         dog.setWalking(true, facingLeft: fromRight)
         dog.show(.walkA)
@@ -453,7 +455,7 @@ final class StageController: NSObject {
                 dog.show(cycle[self.walkStep % cycle.count])
             }
         }
-        let duration = min(max(abs(x - panel.frame.minX) / 170, 1.2), 6)
+        let duration = min(max(abs(x - panel.frame.minX) / 200, 0.8), 5)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = duration
             ctx.timingFunction = CAMediaTimingFunction(name: .linear)
