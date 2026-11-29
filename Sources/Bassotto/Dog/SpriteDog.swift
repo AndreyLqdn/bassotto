@@ -381,7 +381,7 @@ final class SpriteDog: NSView {
         return p
     }
 
-    /// One heart: pink fill, charcoal outline, a little shine.
+    /// One heart: pink fill, charcoal outline.
     private static func heartLayer(_ size: CGFloat) -> CAShapeLayer {
         let h = CAShapeLayer()
         h.bounds = CGRect(x: -size / 2, y: -size / 2, width: size, height: size)
@@ -390,11 +390,6 @@ final class SpriteDog: NSView {
         h.strokeColor = ink
         h.lineWidth = max(1.3, size * 0.09)
         h.lineJoin = .round
-        let shine = CAShapeLayer()
-        shine.path = CGPath(ellipseIn: CGRect(x: -0.30 * size, y: 0.02 * size, width: 0.16 * size, height: 0.11 * size), transform: nil)
-        shine.fillColor = CGColor(gray: 1, alpha: 0.85)
-        shine.setAffineTransform(CGAffineTransform(rotationAngle: 0.5))
-        h.addSublayer(shine)
         return h
     }
 
@@ -455,9 +450,7 @@ final class SpriteDog: NSView {
         muzzle.addSublayer(muzzleFill)
         muzzle.addSublayer(muzzleLine)
         let mouth = CAShapeLayer()
-        mouth.path = CGPath(ellipseIn: CGRect(x: size.width * Self.mouth.x - size.width * 0.05,
-                                              y: size.height * Self.mouth.y - size.height * 0.05,
-                                              width: size.width * 0.10, height: size.height * 0.13), transform: nil)
+        mouth.path = Self.lipsPath(in: size)
         muzzle.mask = mouth
         muzzle.isHidden = true
         body.addSublayer(muzzle)
@@ -465,6 +458,29 @@ final class SpriteDog: NSView {
 
     /// Where his mouth is, as a fraction of the drawing (from the bottom-left).
     private static let mouth = CGPoint(x: 0.225, y: 0.40)
+
+    /// The muzzle above his smile, whose bottom edge runs exactly along the "w" of his lips
+    /// (measured on the 720×376 drawing, y down). Drawn over the photo, it makes the corner
+    /// disappear between his lips instead of behind a plain cut.
+    private static func lipsPath(in size: CGSize) -> CGPath {
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x / 720 * size.width, y: (376 - y) / 376 * size.height)
+        }
+        let p = CGMutablePath()
+        p.move(to: pt(120, 222))
+        p.addLine(to: pt(120, 200))                       // up beside the nose
+        p.addLine(to: pt(202, 200))
+        p.addLine(to: pt(202, 224))
+        p.addLine(to: pt(195, 229))                       // right corner of the smile
+        // Right lobe of the "w", along the underside of the lip line.
+        p.addCurve(to: pt(172, 247), control1: pt(194, 238), control2: pt(184, 247))
+        p.addCurve(to: pt(160, 238), control1: pt(165, 247), control2: pt(161, 243))   // centre notch
+        p.addCurve(to: pt(146, 247), control1: pt(158, 243), control2: pt(153, 247))
+        // Left lobe back up to the left corner.
+        p.addCurve(to: pt(125, 229), control1: pt(134, 247), control2: pt(126, 238))
+        p.closeSubpath()
+        return p
+    }
 
     /// Hearts in a little thought above him: there's a message waiting. Click to open the chat.
     func showHeart(_ on: Bool) {
@@ -538,7 +554,7 @@ final class SpriteDog: NSView {
     func showPolaroid(_ photo: CGImage?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        polaroid.position = CGPoint(x: size.width * (Self.mouth.x + 0.01), y: size.height * (Self.mouth.y + 0.01))
+        polaroid.position = CGPoint(x: 172 / 720 * size.width, y: (376 - 236) / 376 * size.height)
         polaroidPhoto.contents = photo
         polaroid.isHidden = photo == nil
         muzzle.isHidden = photo == nil
