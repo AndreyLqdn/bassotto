@@ -22,6 +22,7 @@ struct SettingsPane: View {
 
             Section {
                 Toggle("Keep quiet during calls", isOn: $settings.quietDuringCalls)
+                    .help("While your microphone or camera is on, he won't make sounds or show reminders.")
                 LabeledContent("Focus mode") {
                     if companion.focusModeOn, let until = companion.quietUntil {
                         HStack {
@@ -40,8 +41,6 @@ struct SettingsPane: View {
                 }
             } header: {
                 Text("Quiet")
-            } footer: {
-                Text("While your microphone or camera is on, or in Focus mode, he won't make sounds or show reminders. Meeting heads-ups still come through.")
             }
 
             Section {
@@ -52,10 +51,9 @@ struct SettingsPane: View {
                     LabeledContent("Stretch", value: settings.stretchAfter == 0 ? "Off" : "After \(settings.stretchAfter) min at the screen")
                 }
                 Toggle("Eye breaks (20-20-20)", isOn: $settings.eyeBreaks)
+                    .help("Every 20 minutes, look at something 6 metres away for 20 seconds.")
             } header: {
                 Text("Care reminders")
-            } footer: {
-                Text("20-20-20: every 20 minutes, look at something 6 metres away for 20 seconds. Reminders wait while you're on a call or focusing.")
             }
 
             Section {
@@ -67,8 +65,6 @@ struct SettingsPane: View {
                 }
             } header: {
                 Text("Your day")
-            } footer: {
-                Text("An hour before bedtime he gets sleepy; after it, he yawns and dozes off quickly.")
             }
 
             Section {
@@ -95,8 +91,6 @@ struct SettingsPane: View {
                 }
             } header: {
                 Text("Meetings")
-            } footer: {
-                Text("Uses the calendars on this Mac. Zoom, Meet and Teams links get a Join button.")
             }
 
             Section {
@@ -110,8 +104,6 @@ struct SettingsPane: View {
                 }
             } header: {
                 Text("Location")
-            } footer: {
-                Text("Only an approximate location (about 3 km) is used, for the weather and, if you turn it on in Messages, the distance to your person.")
             }
 
             Section("Shortcuts") {
