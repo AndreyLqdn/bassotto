@@ -12,6 +12,10 @@ struct Message: Codable, Identifiable, Sendable, Equatable {
     /// What a message (or an envelope on the wire) carries.
     enum Kind: String, Codable, Sendable {
         case text, photo, location, ping, reaction
+        /// Any file (≤ 2 MB), saved in ~/Downloads/Bassotto.
+        case file
+        /// A voice message (AAC, up to 2 minutes).
+        case voice
         /// "Got it": the other Mac received a message (by id).
         case ack
         /// "Please send that photo again": it expired on the relay before this Mac could fetch it.
@@ -36,9 +40,20 @@ struct Message: Codable, Identifiable, Sendable, Equatable {
     var pending: Bool?
     /// Mine, and the other Mac confirmed it arrived.
     var deliveredAt: Date?
+    /// Files and voice messages: where they're kept on this Mac, and the original file name.
+    var filePath: String?
+    var fileName: String?
+    /// Voice messages: length in seconds.
+    var duration: Double?
 
     /// ``photoPath`` as a file URL.
     var photoURL: URL? { photoPath.map { URL(fileURLWithPath: $0) } }
+    /// ``filePath`` as a file URL.
+    var fileURL: URL? { filePath.map { URL(fileURLWithPath: $0) } }
+    /// Photos, files and voice messages travel as encrypted attachments.
+    var isAttachment: Bool { [.photo, .file, .voice].contains(kind) }
+    /// The attachment is here (not still on its way).
+    var hasContent: Bool { photoPath != nil || filePath != nil }
 }
 
 /// Talks to the other Mac through the public ntfy.sh server, used as a dumb relay.
@@ -64,6 +79,7 @@ final class Messenger {
         case tooLong
         case unreadableImage
         case photoTooLarge
+        case fileTooLarge
         case rateLimited
         case server(Int)
 
@@ -74,6 +90,7 @@ final class Messenger {
             case .tooLong: "That message is too long. Try splitting it in two."
             case .unreadableImage: "That file doesn’t look like a photo."
             case .photoTooLarge: "That photo is too big to send, even after shrinking it."
+            case .fileTooLarge: "Files can be up to 2 MB. Try a smaller one, or zip it."
             case .rateLimited: "Too many messages today. The relay will let you send again soon."
             case .server(let code): "The relay answered with error \(code). Trying again soon."
             }
@@ -93,6 +110,8 @@ final class Messenger {
         var lon: Double?
         /// For reactions, acks and resend requests: the id of the message concerned.
         var target: String?
+        /// Voice messages: length in seconds.
+        var dur: Double?
     }
 
     /// The partner's last shared approximate location.
@@ -168,6 +187,8 @@ final class Messenger {
     @ObservationIgnored private let session: URLSession
     @ObservationIgnored private let storeURL: URL
     @ObservationIgnored private let picturesURL: URL
+    @ObservationIgnored private let downloadsURL: URL
+    @ObservationIgnored private let keptURL: URL       // my sent files and both sides' voice messages
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var housekeeping: Task<Void, Never>?
     @ObservationIgnored private var lastEventID: String?
@@ -192,6 +213,9 @@ final class Messenger {
         storeURL = support.appendingPathComponent("messages.json")
         picturesURL = picturesDirectory ?? fm.urls(for: .picturesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Bassotto", isDirectory: true)
+        downloadsURL = picturesDirectory.map { $0.deletingLastPathComponent().appendingPathComponent("Downloads") }
+            ?? fm.urls(for: .downloadsDirectory, in: .userDomainMask)[0].appendingPathComponent("Bassotto", isDirectory: true)
+        keptURL = support.appendingPathComponent("Attachments", isDirectory: true)
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 120
         config.timeoutIntervalForResource = 7 * 24 * 3600     // the live stream stays open for days
@@ -305,6 +329,33 @@ final class Messenger {
         enqueue(envelope)
     }
 
+    /// Sends any file: images go as photos, anything else as a file (up to 2 MB).
+    func send(file url: URL) async throws {
+        guard pairing != nil else { throw SendError.notPaired }
+        if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+           (try? await send(photo: url)) != nil { return }
+        let data = try Data(contentsOf: url)
+        guard data.count <= Self.maxPhotoBytes else { throw SendError.fileTooLarge }
+        let envelope = try makeEnvelope(kind: .file, text: url.lastPathComponent)
+        let kept = try keep(data, id: envelope.id, name: url.lastPathComponent)
+        append(Message(id: envelope.id, fromMe: true, kind: .file, date: Date(timeIntervalSince1970: envelope.ts),
+                       readAt: Date(), pending: true, filePath: kept, fileName: url.lastPathComponent))
+        enqueue(envelope)
+    }
+
+    /// Sends a recorded voice message (an .m4a file).
+    func send(voice url: URL, duration: Double) async throws {
+        guard pairing != nil else { throw SendError.notPaired }
+        let data = try Data(contentsOf: url)
+        guard data.count <= Self.maxPhotoBytes else { throw SendError.fileTooLarge }
+        var envelope = try makeEnvelope(kind: .voice)
+        envelope.dur = duration
+        let kept = try keep(data, id: envelope.id, name: "voice.m4a")
+        append(Message(id: envelope.id, fromMe: true, kind: .voice, date: Date(timeIntervalSince1970: envelope.ts),
+                       readAt: Date(), pending: true, filePath: kept, fileName: "Voice message", duration: duration))
+        enqueue(envelope)
+    }
+
     /// Sends a "thinking of you" heart.
     func sendPing() {
         guard let envelope = try? makeEnvelope(kind: .ping) else { lastError = SendError.notPaired.errorDescription; return }
@@ -388,16 +439,17 @@ final class Messenger {
             save()
         }
         for out in outbox {
-            let retry = out.envelope.kind == .photo ? Self.photoRetry : Self.messageRetry
+            let retry = [.photo, .file, .voice].contains(out.envelope.kind) ? Self.photoRetry : Self.messageRetry
             guard out.publishedAt.map({ now.timeIntervalSince($0) >= retry }) ?? true else { continue }
             do {
-                if out.envelope.kind == .photo {
-                    guard let path = messages.first(where: { $0.id == out.envelope.id })?.photoPath,
-                          let jpeg = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+                if [.photo, .file, .voice].contains(out.envelope.kind) {
+                    let mine = messages.first(where: { $0.id == out.envelope.id })
+                    guard let path = mine?.photoPath ?? mine?.filePath,
+                          let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
                         outbox.removeAll { $0.envelope.id == out.envelope.id }
                         continue
                     }
-                    try await uploadPhoto(jpeg, envelope: out.envelope)
+                    try await uploadPhoto(data, envelope: out.envelope)
                 } else {
                     try await publish(out.envelope)
                 }
@@ -571,9 +623,10 @@ final class Messenger {
             guard let target = envelope.target else { return }
             if let i = outbox.firstIndex(where: { $0.envelope.id == target }) {
                 outbox[i].publishedAt = nil
-            } else if let mine = messages.first(where: { $0.id == target && $0.fromMe && $0.kind == .photo }) {
+            } else if let mine = messages.first(where: { $0.id == target && $0.fromMe && $0.isAttachment }) {
                 outbox.append(Outgoing(envelope: Envelope(id: mine.id, from: pairing.deviceID, name: Pairing.displayName,
-                                                          kind: .photo, ts: mine.date.timeIntervalSince1970)))
+                                                          kind: mine.kind, ts: mine.date.timeIntervalSince1970,
+                                                          text: mine.kind == .file ? mine.fileName : nil, dur: mine.duration)))
             }
             Task { await flushOutbox() }
         case .hello:
@@ -586,32 +639,44 @@ final class Messenger {
                 onReceive(message)
             }
             control(.ack, target: envelope.id)        // also for duplicates, so the sender stops
-        case .photo:
-            if let existing = messages.first(where: { $0.id == envelope.id }), existing.photoPath != nil {
+        case .photo, .file, .voice:
+            if let existing = messages.first(where: { $0.id == envelope.id }), existing.hasContent {
                 control(.ack, target: envelope.id)
                 return
             }
-            var photoPath: String?
+            var savedPath: String?
             if let link = event.attachment.flatMap({ URL(string: $0.url) }) {
                 if let (data, response) = try? await session.data(from: link),
                    (try? Self.check(response)) != nil,
-                   let jpeg = try? pairing.open(data) {
-                    photoPath = try? savePhoto(jpeg, id: envelope.id, date: sent)
+                   let plain = try? pairing.open(data) {
+                    switch envelope.kind {
+                    case .photo: savedPath = try? savePhoto(plain, id: envelope.id, date: sent)
+                    case .file: savedPath = try? saveDownload(plain, name: envelope.text ?? "File")
+                    default: savedPath = try? keep(plain, id: envelope.id, name: "voice.m4a")
+                    }
                 }
             }
-            if let photoPath {
+            if let savedPath {
+                let isPhoto = envelope.kind == .photo
+                let name = envelope.kind == .file ? (envelope.text ?? "File") : envelope.kind == .voice ? "Voice message" : nil
                 if messages.contains(where: { $0.id == envelope.id }) {
-                    updateMessage(envelope.id) { $0.photoPath = photoPath; $0.text = nil; $0.readAt = nil }
+                    updateMessage(envelope.id) {
+                        if isPhoto { $0.photoPath = savedPath } else { $0.filePath = savedPath }
+                        $0.text = nil; $0.readAt = nil
+                    }
                 } else {
-                    append(Message(id: envelope.id, fromMe: false, kind: .photo, photoPath: photoPath, date: sent))
+                    append(Message(id: envelope.id, fromMe: false, kind: envelope.kind,
+                                   photoPath: isPhoto ? savedPath : nil, date: sent,
+                                   filePath: isPhoto ? nil : savedPath, fileName: name, duration: envelope.dur))
                 }
                 if let message = messages.first(where: { $0.id == envelope.id }) { onReceive(message) }
                 control(.ack, target: envelope.id)
             } else {
                 // Expired on the relay (her Mac was asleep too long): ask for it again.
                 if !messages.contains(where: { $0.id == envelope.id }) {
-                    append(Message(id: envelope.id, fromMe: false, kind: .photo,
-                                   text: "A photo is on its way…", date: sent))
+                    let what = envelope.kind == .photo ? "A photo" : envelope.kind == .voice ? "A voice message" : "A file"
+                    append(Message(id: envelope.id, fromMe: false, kind: envelope.kind,
+                                   text: "\(what) is on its way…", date: sent, duration: envelope.dur))
                 }
                 control(.resend, target: envelope.id)
             }
@@ -656,6 +721,35 @@ final class Messenger {
         let file = picturesURL.appendingPathComponent("\(stamp) \(id.prefix(6)).jpg")
         try jpeg.write(to: file, options: .atomic)
         return file.path
+    }
+
+    /// Keeps a copy of an attachment in Application Support (to resend it, or to play it).
+    private func keep(_ data: Data, id: String, name: String) throws -> String {
+        try FileManager.default.createDirectory(at: keptURL, withIntermediateDirectories: true)
+        let file = keptURL.appendingPathComponent("\(id.prefix(8))-\(Self.safeName(name))")
+        try data.write(to: file, options: .atomic)
+        return file.path
+    }
+
+    /// Saves a received file in ~/Downloads/Bassotto, without overwriting anything.
+    private func saveDownload(_ data: Data, name: String) throws -> String {
+        try FileManager.default.createDirectory(at: downloadsURL, withIntermediateDirectories: true)
+        let clean = Self.safeName(name)
+        let base = (clean as NSString).deletingPathExtension, ext = (clean as NSString).pathExtension
+        var file = downloadsURL.appendingPathComponent(clean)
+        var n = 2
+        while FileManager.default.fileExists(atPath: file.path) {
+            file = downloadsURL.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+            n += 1
+        }
+        try data.write(to: file, options: .atomic)
+        return file.path
+    }
+
+    nonisolated static func safeName(_ name: String) -> String {
+        let cleaned = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty || cleaned.hasPrefix(".") ? "File" + cleaned : String(cleaned.prefix(120))
     }
 
     // MARK: Persistence

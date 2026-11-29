@@ -107,6 +107,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 stage.dog?.showHeart(true)
             }
             stage.dog?.say("Look what \(from) sent! 📸", seconds: 4)
+        case .voice:
+            stage.dog?.showHeart(true)
+            stage.dog?.say("A voice message from \(from)! 🎙️", seconds: 4)
+            stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: "🎙️ Voice message",
+                       buttons: [.init(title: "Play", prominent: true) { [unowned self] in
+                                     if let path = message.filePath { VoicePlayer.shared.toggle(path) }
+                                     clearMessageBadges() },
+                                 .init(title: "Reply") { [unowned self] in dashboard.show(section: .messages) }],
+                       dismissAfter: 20, evenIfQuiet: true)
+        case .file:
+            stage.dog?.showHeart(true)
+            stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: "📎 \(message.fileName ?? "A file")",
+                       buttons: [.init(title: "Show", prominent: true) { [unowned self] in
+                                     if let url = message.fileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                                     clearMessageBadges() },
+                                 .init(title: "Reply") { [unowned self] in dashboard.show(section: .messages) }],
+                       dismissAfter: 20, evenIfQuiet: true)
         case .text:
             stage.dog?.showHeart(true)
             stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: message.text ?? "",

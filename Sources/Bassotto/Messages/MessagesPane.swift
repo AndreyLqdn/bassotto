@@ -174,6 +174,8 @@ private struct ChatView: View {
     @State private var confirmUnpair = false
     @State private var showCode = false
     @State private var showSettings = false
+    @State private var recorder = VoiceRecorder()
+    @State private var pasteMonitor: Any?
 
     private static let reactions = ["❤️", "😂", "😮", "😢", "👍"]
 
@@ -190,18 +192,26 @@ private struct ChatView: View {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8]))
                     .background(Color.accentColor.opacity(0.06))
-                    .overlay(Label("Drop to send", systemImage: "photo").font(.title2.bold()))
+                    .overlay(Label("Drop to send", systemImage: "paperplane").font(.title2.bold()))
                     .padding(8)
                     .allowsHitTesting(false)
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            let images = urls.filter { (UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image)) ?? false }
-            guard !images.isEmpty else { return false }
-            for url in images { sendPhoto(url) }
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return false }
+            for url in files { sendFile(url) }
             return true
         } isTargeted: { dropTargeted = $0 }
-        .onAppear { messenger.markAllRead() }
+        .onAppear {
+            messenger.markAllRead()
+            installPasteHandler()
+        }
+        .onDisappear {
+            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
+            pasteMonitor = nil
+            if recorder.isRecording { recorder.cancel() }
+        }
         .onChange(of: messenger.messages.count) { messenger.markAllRead() }
         .confirmationDialog("Unpair this Mac?", isPresented: $confirmUnpair) {
             Button("Unpair", role: .destructive) { messenger.unpair() }
@@ -412,7 +422,7 @@ private struct ChatView: View {
                             NSPasteboard.general.setString(text, forType: .string)
                         }
                     }
-                    if let url = message.photoURL {
+                    if let url = message.photoURL ?? message.fileURL {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
                 }
@@ -434,6 +444,10 @@ private struct ChatView: View {
             .padding(.vertical, 4)
         case .photo where message.photoURL != nil:
             PhotoThumbnail(url: message.photoURL!)
+        case .voice where message.filePath != nil:
+            VoiceBubble(message: message)
+        case .file where message.filePath != nil:
+            FileBubble(message: message)
         default:
             Text(message.text ?? "")
                 .textSelection(.enabled)
@@ -459,8 +473,11 @@ private struct ChatView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             // Messages-style bar: every control is 30 pt tall and centred on the field's first line.
+            if recorder.isRecording {
+                recordingBar
+            } else {
             HStack(alignment: .center, spacing: 10) {
-                composerButton("photo.on.rectangle.angled", help: "Send a photo", action: pickPhoto)
+                composerButton("paperclip", help: "Send a photo or a file (or paste one with ⌘V)", action: pickPhoto)
 
                 HStack(spacing: 6) {
                     TextField("Message", text: $draft, axis: .vertical)
@@ -484,17 +501,72 @@ private struct ChatView: View {
                 .background(Capsule().fill(Color(nsColor: .textBackgroundColor)))
                 .overlay(Capsule().strokeBorder(.quaternary))
 
-                Button(action: sendDraft) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 24))
-                        .frame(width: 30, height: 30)
+                if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button { Task { _ = await recorder.start() } } label: {
+                        Image(systemName: "mic.circle.fill")
+                            .font(.system(size: 24))
+                            .symbolRenderingMode(.hierarchical)
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Record a voice message")
+                } else {
+                    Button(action: sendDraft) {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 24))
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Send")
                 }
-                .buttonStyle(.borderless)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .help("Send")
+            }
+            }
+            if recorder.denied {
+                Label("Microphone access is off: System Settings → Privacy & Security → Microphone.", systemImage: "mic.slash")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(12)
+    }
+
+    /// While recording: cancel, a red dot, the time and a level meter, send.
+    private var recordingBar: some View {
+        HStack(spacing: 10) {
+            Button { recorder.cancel() } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 22)).symbolRenderingMode(.hierarchical)
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("Cancel")
+
+            HStack(spacing: 8) {
+                Circle().fill(.red).frame(width: 9, height: 9)
+                    .opacity(Int(recorder.elapsed * 2) % 2 == 0 ? 1 : 0.35)
+                Text(VoiceBubble.length(recorder.elapsed)).font(.callout.monospacedDigit())
+                GeometryReader { geo in
+                    Capsule().fill(.quaternary)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.red.opacity(0.6)).frame(width: geo.size.width * recorder.level)
+                        }
+                }
+                .frame(height: 5)
+                Text("max 2:00").font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 30)
+            .background(Capsule().fill(Color(nsColor: .textBackgroundColor)))
+            .overlay(Capsule().strokeBorder(.quaternary))
+
+            Button {
+                if let take = recorder.finish() { sendVoice(take.url, duration: take.duration) }
+            } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)).frame(width: 30, height: 30)
+            }
+            .buttonStyle(.borderless)
+            .help("Send voice message")
+        }
     }
 
     private func composerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -525,12 +597,53 @@ private struct ChatView: View {
 
     private func pickPhoto() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.message = "Choose photos to send"
+        panel.message = "Choose photos or files to send (up to 2 MB each)"
         guard panel.runModal() == .OK else { return }
-        for url in panel.urls { sendPhoto(url) }
+        for url in panel.urls { sendFile(url) }
+    }
+
+    /// ⌘V in the chat: files from Finder and images (screenshots, copied pictures) are sent;
+    /// plain text still pastes into the message field as usual.
+    private func installPasteHandler() {
+        guard pasteMonitor == nil else { return }
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers == "v",
+                  event.window?.isKeyWindow == true else { return event }
+            return MainActor.assumeIsolated { pasteAttachments() } ? nil : event
+        }
+    }
+
+    private func pasteAttachments() -> Bool {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            for url in urls { sendFile(url) }
+            return true
+        }
+        guard pb.availableType(from: [.png, .tiff]) != nil, pb.string(forType: .string) == nil,
+              let image = NSImage(pasteboard: pb), let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return false }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Pasted image \(UUID().uuidString.prefix(4)).png")
+        guard (try? png.write(to: url)) != nil else { return false }
+        sendPhoto(url)
+        return true
+    }
+
+    private func sendFile(_ url: URL) {
+        sendError = nil
+        Task {
+            do { try await messenger.send(file: url) } catch { sendError = error.localizedDescription }
+        }
+    }
+
+    private func sendVoice(_ url: URL, duration: TimeInterval) {
+        sendError = nil
+        Task {
+            do { try await messenger.send(voice: url, duration: duration) } catch { sendError = error.localizedDescription }
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     private func sendPhoto(_ url: URL) {
