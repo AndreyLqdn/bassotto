@@ -478,7 +478,7 @@ final class SpriteDog: NSView {
     func showHeart(_ on: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        thought.position = CGPoint(x: body.frame.minX + size.width * 0.30, y: body.frame.maxY - size.height * 0.22)
+        thought.position = CGPoint(x: body.frame.minX + size.width * 0.27, y: body.frame.maxY - size.height * 0.40)
         thought.isHidden = !on
         CATransaction.commit()
         thought.removeAllAnimations()
@@ -583,14 +583,25 @@ final class SpriteDog: NSView {
     }
 
     /// A short message above his head, fading out after `seconds`.
+    /// Long lines wrap onto a second line, and the bubble always stays inside the window.
     func say(_ text: String, seconds: TimeInterval = 2.5) {
         let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let width = (text as NSString).size(withAttributes: [.font: font]).width + 18
+        let maxWidth = bounds.width - 8
+        let one = (text as NSString).size(withAttributes: [.font: font]).width + 18
+        let width = one <= maxWidth ? one : min(maxWidth, one / 2 + 30)   // two balanced lines
+        let textHeight = ceil((text as NSString).boundingRect(
+            with: CGSize(width: width - 18, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).height)
+        let height = textHeight + 8
+        let centerX = body.frame.minX + size.width * 0.28
+        let x = min(max(centerX - width / 2, 4), bounds.width - width - 4)
+        let y = min(body.frame.maxY - size.height * 0.08, bounds.height - height - 2)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        bubble.frame = CGRect(x: body.frame.minX + size.width * 0.28 - width / 2, y: body.frame.maxY + 4, width: width, height: 22)
+        bubble.frame = CGRect(x: x, y: y, width: width, height: height)
+        bubbleText.isWrapped = true
         bubbleText.string = text
-        bubbleText.frame = CGRect(x: 0, y: 3, width: width, height: 16)
+        bubbleText.frame = CGRect(x: 9, y: 4, width: width - 18, height: textHeight)
         CATransaction.commit()
         bubble.removeAllAnimations()
         let fade = CAKeyframeAnimation(keyPath: "opacity")
