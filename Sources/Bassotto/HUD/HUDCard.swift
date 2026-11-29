@@ -16,6 +16,8 @@ final class HUD {
 
     /// Pass as `icon` to show the dog (the app icon) instead of a symbol.
     static let dogIcon = "bassotto.dog"
+    /// Pass as `icon` for two little paw prints (like 🐾) on the app icon's cream.
+    static let pawsIcon = "bassotto.paws"
 
     /// Called whenever she presses a button on a card (used to silence the alarm).
     var onAnyButton: () -> Void = {}
@@ -105,6 +107,31 @@ final class HUD {
     }
 }
 
+/// Two paw prints, one bigger and one smaller, tilted like the 🐾 emoji, in the dog's
+/// charcoal on the app icon's cream background.
+private struct PawsTile: View {
+    private let cream = Color(red: 0.973, green: 0.945, blue: 0.878)
+    private let ink = Color(red: 0.20, green: 0.19, blue: 0.19)
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(cream)
+            RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(ink.opacity(0.12), lineWidth: 0.5)
+            Image(systemName: "pawprint.fill")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(ink)
+                .rotationEffect(.degrees(-18))
+                .offset(x: -5, y: 5)
+            Image(systemName: "pawprint.fill")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(ink)
+                .rotationEffect(.degrees(14))
+                .offset(x: 6, y: -6)
+        }
+        .frame(width: 32, height: 32)
+    }
+}
+
 private struct HUDBanner: View {
     let icon: String
     let tint: Color
@@ -119,7 +146,9 @@ private struct HUDBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 11) {
-                if icon == HUD.dogIcon {
+                if icon == HUD.pawsIcon {
+                    PawsTile()
+                } else if icon == HUD.dogIcon {
                     // The dog himself (the app icon), for things from your person.
                     Image(nsImage: NSApp.applicationIconImage)
                         .resizable()

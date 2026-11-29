@@ -381,7 +381,7 @@ final class SpriteDog: NSView {
         return p
     }
 
-    /// One heart: pink fill, charcoal outline.
+    /// One heart: pink fill, charcoal outline, a little shine.
     private static func heartLayer(_ size: CGFloat) -> CAShapeLayer {
         let h = CAShapeLayer()
         h.bounds = CGRect(x: -size / 2, y: -size / 2, width: size, height: size)
@@ -390,30 +390,22 @@ final class SpriteDog: NSView {
         h.strokeColor = ink
         h.lineWidth = max(1.3, size * 0.09)
         h.lineJoin = .round
+        let shine = CAShapeLayer()
+        shine.path = CGPath(ellipseIn: CGRect(x: -0.30 * size, y: 0.02 * size, width: 0.16 * size, height: 0.11 * size), transform: nil)
+        shine.fillColor = CGColor(gray: 1, alpha: 0.85)
+        shine.setAffineTransform(CGAffineTransform(rotationAngle: 0.5))
+        h.addSublayer(shine)
         return h
     }
 
-    private static func bubbleLayer(_ d: CGFloat) -> CAShapeLayer {
-        let b = CAShapeLayer()
-        b.bounds = CGRect(x: 0, y: 0, width: d, height: d)
-        b.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: d, height: d).insetBy(dx: 0.7, dy: 0.7), transform: nil)
-        b.fillColor = CGColor(gray: 1, alpha: 0.95)
-        b.strokeColor = ink
-        b.lineWidth = 1.3
-        return b
-    }
-
     private func buildBadges() {
-        // The thought: two little bubbles rising from his head to a big and a small heart,
-        // above him and a bit to the right.
+        // Hearts floating above him and a bit to the right: a big one and a small one.
         let k = min(scale, 1.4)
         thought.bounds = CGRect(x: 0, y: 0, width: 56 * k, height: 46 * k)
         thought.anchorPoint = CGPoint(x: 0, y: 0)
         let parts: [(CALayer, CGPoint)] = [
-            (Self.bubbleLayer(4.5 * k), CGPoint(x: 4 * k, y: 2 * k)),
-            (Self.bubbleLayer(7 * k), CGPoint(x: 11 * k, y: 9 * k)),
-            (Self.heartLayer(22 * k), CGPoint(x: 31 * k, y: 26 * k)),
-            (Self.heartLayer(13 * k), CGPoint(x: 49 * k, y: 38 * k)),
+            (Self.heartLayer(22 * k), CGPoint(x: 27 * k, y: 22 * k)),
+            (Self.heartLayer(13 * k), CGPoint(x: 46 * k, y: 36 * k)),
         ]
         for (layer, point) in parts {
             layer.position = point
@@ -482,7 +474,7 @@ final class SpriteDog: NSView {
         return p
     }
 
-    /// Hearts in a little thought above him: there's a message waiting. Click to open the chat.
+    /// Hearts floating above him: there's a message waiting. Click to open the chat.
     func showHeart(_ on: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -504,18 +496,18 @@ final class SpriteDog: NSView {
             pop.duration = pop.settlingDuration
             pop.fillMode = .backwards
             part.add(pop, forKey: "pop")
-            guard !reduceMotion, i >= 2 else { continue }
+            guard !reduceMotion else { continue }
             // The hearts beat and bob, each at its own pace.
             let beat = CAKeyframeAnimation(keyPath: "transform.scale")
             beat.values = [1, 1.16, 1, 1.08, 1]
             beat.keyTimes = [0, 0.15, 0.3, 0.45, 1]
-            beat.duration = i == 2 ? 1.3 : 1.05
+            beat.duration = i == 0 ? 1.3 : 1.05
             beat.repeatCount = .infinity
             beat.beginTime = CACurrentMediaTime() + 0.6 + Double(i) * 0.35
             part.add(beat, forKey: "beat")
             let bob = CABasicAnimation(keyPath: "position.y")
             bob.fromValue = part.position.y - 1.5; bob.toValue = part.position.y + 2
-            bob.duration = i == 2 ? 1.9 : 1.5
+            bob.duration = i == 0 ? 1.9 : 1.5
             bob.autoreverses = true; bob.repeatCount = .infinity
             bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             part.add(bob, forKey: "bob")
