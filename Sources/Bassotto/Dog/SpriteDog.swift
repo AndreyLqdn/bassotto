@@ -8,6 +8,10 @@ import QuartzCore
 final class SpriteDog: NSView {
     enum Pose: String, CaseIterable { case awake, blink, asleep, tail, typeLeft = "type-left", typeRight = "type-right", tired, yawn
         case tiredTypeLeft = "tired-type-left", tiredTypeRight = "tired-type-right", tiredTail = "tired-tail"
+        /// Standing and walking (side view, facing right): going to bed and coming back.
+        case walkA = "walk-a", walkB = "walk-b", walkPass = "walk-pass"
+
+        var isWalking: Bool { self == .walkA || self == .walkB || self == .walkPass }
     }
 
     /// His face for the moment. When tired, every pose keeps the sleepy face (typing, wagging…).
@@ -15,7 +19,7 @@ final class SpriteDog: NSView {
 
     /// Size at scale 1 (points). Sprites are 720×288 px, sharp up to scale 2 on Retina.
     static let baseSize = CGSize(width: 180, height: 94)
-    static let barHeight: CGFloat = 22
+    static let barHeight: CGFloat = 24
 
     static func canvas(scale: CGFloat) -> CGSize {
         CGSize(width: baseSize.width * scale + 40, height: baseSize.height * scale + barHeight + 8 + 44)
@@ -69,7 +73,11 @@ final class SpriteDog: NSView {
     private let barFill = CALayer()
     private let ringTrack = CAShapeLayer()
     private let ring = CAShapeLayer()
-    private let barText = CATextLayer()
+    /// The badge's text and icon are real AppKit views (system font, label colours, SF Symbols)
+    /// so they line up exactly like Apple's own badges.
+    private let barLabel = NSTextField(labelWithString: "")
+    private let barIcon = NSImageView()
+    private var barString = ""
     private let bubble = CALayer()
     private let bubbleText = CATextLayer()
     private var images: [Pose: (line: CGImage, fill: CGImage)] = [:]
@@ -195,7 +203,6 @@ final class SpriteDog: NSView {
     /// System label colours inside the glass, resolved for the current appearance.
     private func applyGlassColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            barText.foregroundColor = NSColor.labelColor.cgColor
             bubbleText.foregroundColor = NSColor.labelColor.cgColor
             ringTrack.strokeColor = NSColor.quaternaryLabelColor.cgColor
             for glass in [barGlass, bubbleGlass] { glass.layer?.borderColor = NSColor.separatorColor.cgColor }
@@ -228,7 +235,7 @@ final class SpriteDog: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let s = window?.backingScaleFactor ?? 2
-        [body, fill, fillMask, line, accessory, thought, polaroid, polaroidPhoto, muzzle, muzzleFill, muzzleFillMask, muzzleLine, bar, barFill, ringTrack, ring, barText, bubble, bubbleText].forEach { $0.contentsScale = s }
+        [body, fill, fillMask, line, accessory, thought, polaroid, polaroidPhoto, muzzle, muzzleFill, muzzleFillMask, muzzleLine, bar, barFill, ringTrack, ring, bubble, bubbleText].forEach { $0.contentsScale = s }
         zzz.forEach { $0.contentsScale = s }
     }
 
@@ -243,7 +250,47 @@ final class SpriteDog: NSView {
         fillMask.contents = img.fill
         muzzleLine.contents = img.line
         muzzleFillMask.contents = img.fill
-        accessory.isHidden = accessory.contents == nil || pose == .asleep
+        accessory.isHidden = accessory.contents == nil || pose == .asleep || pose.isWalking
+        CATransaction.commit()
+    }
+
+    private var hiddenBeforeWalk: (thought: Bool, polaroid: Bool) = (true, true)
+
+    /// The trot's bounce: up on the passing steps, down on the reaching ones, with a little
+    /// rock of the body. One cycle = 4 steps (A, pass, B, pass) of `step` seconds.
+    func trot(_ on: Bool, step: TimeInterval = 0.1) {
+        body.removeAnimation(forKey: "trot")
+        guard on, !reduceMotion else { return }
+        let bob = CAKeyframeAnimation(keyPath: "transform.translation.y")
+        bob.values = [0, 3, 0, 3, 0]
+        let rock = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        rock.values = [-0.025, 0, 0.025, 0, -0.025]
+        let group = CAAnimationGroup()
+        group.animations = [bob, rock]
+        group.duration = step * 4
+        group.repeatCount = .infinity
+        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        body.add(group, forKey: "trot")
+    }
+
+    /// Walking mode: mirrors him when he walks left, and tucks away what's drawn for the
+    /// lying pose (accessory, hearts, polaroid, pill, bubble) until he lies down again.
+    func setWalking(_ on: Bool, facingLeft: Bool = false) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        body.sublayerTransform = on && facingLeft ? CATransform3DMakeScale(-1, 1, 1) : CATransform3DIdentity
+        if on {
+            hiddenBeforeWalk = (thought.isHidden, polaroid.isHidden)
+            thought.isHidden = true
+            polaroid.isHidden = true
+            muzzle.isHidden = true
+            setBarVisible(false)
+            bubbleGlass.layer?.removeAllAnimations()
+        } else {
+            thought.isHidden = hiddenBeforeWalk.thought
+            polaroid.isHidden = hiddenBeforeWalk.polaroid
+            muzzle.isHidden = hiddenBeforeWalk.polaroid
+        }
         CATransaction.commit()
     }
 
@@ -314,8 +361,8 @@ final class SpriteDog: NSView {
         bar.addSublayer(barFill)
 
         // Ring ("deloading" clock) at the left of the pill.
-        let d: CGFloat = h - 8
-        let ringRect = CGRect(x: 6, y: 4, width: d, height: d)
+        let d: CGFloat = 15
+        let ringRect = CGRect(x: 9, y: ((h - d) / 2).rounded(), width: d, height: d)
         let path = CGPath(ellipseIn: CGRect(origin: .zero, size: ringRect.size).insetBy(dx: 1.2, dy: 1.2), transform: nil)
         for r in [ringTrack, ring] {
             r.frame = ringRect
@@ -330,31 +377,48 @@ final class SpriteDog: NSView {
         bar.addSublayer(ringTrack)
         bar.addSublayer(ring)
 
-        barText.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-        barText.truncationMode = .end
-        barText.fontSize = 11.5
-        barText.alignmentMode = .center
-        barText.frame = CGRect(x: 0, y: (h - 15) / 2, width: width, height: 15)
-        bar.addSublayer(barText)
+        barLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        barLabel.textColor = .labelColor
+        barLabel.lineBreakMode = .byTruncatingTail
+        barLabel.maximumNumberOfLines = 1
+        barLabel.cell?.truncatesLastVisibleLine = true
+        barGlass.addSubview(barLabel)
+        barIcon.imageScaling = .scaleProportionallyDown
+        barIcon.contentTintColor = .systemOrange
+        barGlass.addSubview(barIcon)
         applyGlassColors()
     }
 
     /// Sizes the pill to its text (between a minimum and the window width).
-    private func layoutBar(text: String, ring showRing: Bool) {
+    /// Lays the badge out like Apple's: [ring or SF Symbol] 5 pt [text], 10 pt side padding,
+    /// everything centred on the pill's height.
+    private func layoutBar(text: String, icon: String? = nil, ring showRing: Bool) {
         let h = Self.barHeight
-        let font = barText.font as! NSFont
-        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
-        let lead: CGFloat = showRing ? h + 1 : 12
+        let font = barLabel.font ?? .systemFont(ofSize: 12, weight: .medium)
+        let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let iconSize: CGFloat = 14
+        let lead: CGFloat = showRing ? 9 + 15 + 6 : (icon != nil ? 10 + iconSize + 5 : 12)
         let canvasWidth = bounds.width
-        let width = min(max(showRing ? 120 : 60, lead + textWidth + 14), canvasWidth - 8)
+        // + the label's own few points of inset, so the text is never clipped.
+        let width = min(max(showRing ? 110 : 60, lead + textWidth + 8 + 12), canvasWidth - 8)
+        barString = text
+        barLabel.stringValue = text
+        let labelHeight = barLabel.intrinsicContentSize.height
+        if !showRing, let icon,
+           let image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?
+               .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold)) {
+            barIcon.image = image
+            barIcon.isHidden = false
+        } else {
+            barIcon.isHidden = true
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         barGlass.frame = CGRect(x: ((canvasWidth - width) / 2).rounded(), y: pillY, width: width, height: h)
         barHost.frame = barGlass.bounds
         bar.frame = barHost.bounds
-        barText.frame = CGRect(x: lead, y: (h - 15) / 2, width: width - lead - 10, height: 15)
-        barText.alignmentMode = showRing ? .left : .center
-        barText.string = text
+        barIcon.frame = CGRect(x: 10, y: ((h - iconSize) / 2).rounded(), width: iconSize, height: iconSize)
+        barLabel.frame = CGRect(x: lead - 2, y: ((h - labelHeight) / 2).rounded(), width: width - lead - 8, height: labelHeight)
         ringTrack.isHidden = !showRing
         ring.isHidden = !showRing
         barFill.isHidden = !showRing
@@ -363,16 +427,16 @@ final class SpriteDog: NSView {
     }
 
     /// A small pill with today's one thing, when no timer is running.
-    func showNotePill(_ text: String) {
+    func showNotePill(_ text: String, icon: String = "star.fill") {
         barFill.removeAnimation(forKey: "drain")
         ring.removeAnimation(forKey: "unwind")
-        layoutBar(text: text, ring: false)
+        layoutBar(text: text, icon: icon, ring: false)
         setBarVisible(true)
     }
 
     /// Shows the bar and lets Core Animation empty the fill and the ring over `remaining` seconds.
     func showFocusBar(total: TimeInterval, remaining: TimeInterval) {
-        layoutBar(text: (barText.string as? String) ?? "", ring: true)
+        layoutBar(text: barString, ring: true)
         setBarVisible(true)
         let fraction = CGFloat(remaining / max(total, 1))
         CATransaction.begin()
@@ -399,7 +463,7 @@ final class SpriteDog: NSView {
 
     /// The time left (and her one thing), written inside the bar ("24:12 · Finish the deck").
     func setFocusText(_ text: String) {
-        guard (barText.string as? String) != text else { return }
+        guard barString != text || !barIcon.isHidden else { return }
         let oldWidth = barGlass.frame.width
         let drain = barFill.animation(forKey: "drain")
         layoutBar(text: text, ring: true)

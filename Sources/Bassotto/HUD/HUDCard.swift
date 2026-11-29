@@ -19,13 +19,18 @@ final class HUD {
     /// Pass as `icon` for two little paw prints (like 🐾) on the app icon's cream.
     static let pawsIcon = "bassotto.paws"
 
+    /// Hidden from screen capture (during calls); visible in screenshots otherwise.
+    var captureHidden = false {
+        didSet { panel?.sharingType = captureHidden ? .none : .readOnly }
+    }
+
     /// Called whenever she presses a button on a card (used to silence the alarm).
     var onAnyButton: () -> Void = {}
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
     private var dismissAfter: TimeInterval = 8
     private var hovering = false
-    private static let width: CGFloat = 356
+    private static let width: CGFloat = 360
     private static let margin: CGFloat = 10
 
     func show(icon: String, tint: [Color], title: String, message: String,
@@ -46,6 +51,7 @@ final class HUD {
         let size = CGSize(width: Self.width, height: host.fittingSize.height)
 
         let panel = self.panel ?? Self.makePanel()
+        panel.sharingType = captureHidden ? .none : .readOnly
         panel.contentView = host
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let v = screen.visibleFrame
@@ -132,6 +138,10 @@ private struct PawsTile: View {
     }
 }
 
+/// A banner that looks like a macOS notification: app icon, bold title with "now" on the
+/// right, the message below, glass background. Hovering shows the close button (top left)
+/// and the action on the right ("Options" when there are several), like Apple's.
+/// Clicking the banner runs its main action.
 private struct HUDBanner: View {
     let icon: String
     let tint: Color
@@ -144,66 +154,94 @@ private struct HUDBanner: View {
     @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 11) {
-                if icon == HUD.pawsIcon {
-                    PawsTile()
-                } else if icon == HUD.dogIcon {
-                    // The dog himself (the app icon), for things from your person.
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 34, height: 34)
-                } else {
-                    Image(systemName: icon)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                    Text(message).font(.system(size: 13)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            if !buttons.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(buttons) { b in
-                        SwiftUI.Button(action: b.action) {
-                            Text(b.title).font(.system(size: 12, weight: b.prominent ? .semibold : .regular))
-                                .padding(.horizontal, 4)
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                        .tint(b.prominent ? tint : nil)
+        HStack(alignment: .center, spacing: 10) {
+            iconView
+                .frame(width: 34, height: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if !hovering || buttons.isEmpty {
+                        Text("now")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 0)
                 }
-                .padding(.leading, 43)
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if hovering, let first = buttons.first {
+                actions(first)
+                    .transition(.opacity)
             }
         }
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+        .padding(.leading, 14)
+        .padding(.trailing, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onTapGesture { (buttons.first?.action ?? close)() }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.35), lineWidth: 0.5))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.black.opacity(0.08), lineWidth: 0.5).padding(-0.5))
+        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
         .overlay(alignment: .topLeading) {
             if hovering {
                 SwiftUI.Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 18, height: 18)
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
                 .background(.regularMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(.primary.opacity(0.12)))
+                .overlay(Circle().strokeBorder(.black.opacity(0.1), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
                 .offset(x: -6, y: -6)
                 .transition(.opacity)
             }
         }
-        .padding(8)
+        .padding(10)
         .onHover { inside in
-            withAnimation(.easeOut(duration: 0.12)) { hovering = inside }
+            withAnimation(.easeOut(duration: 0.15)) { hovering = inside }
             hover(inside)
+        }
+    }
+
+    /// The left icon: the app icon (like every macOS notification), or the paw prints for
+    /// things from your person.
+    @ViewBuilder
+    private var iconView: some View {
+        if icon == HUD.pawsIcon {
+            PawsTile()
+        } else {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+        }
+    }
+
+    /// One action as a button; several as an "Options" menu, like Apple's.
+    @ViewBuilder
+    private func actions(_ first: HUD.Button) -> some View {
+        if buttons.count == 1 {
+            SwiftUI.Button(first.title, action: first.action)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+        } else {
+            Menu {
+                ForEach(buttons) { b in SwiftUI.Button(b.title, action: b.action) }
+            } label: {
+                Text("Options")
+            }
+            .menuStyle(.borderedButton)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .fixedSize()
         }
     }
 }

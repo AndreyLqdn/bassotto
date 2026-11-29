@@ -98,12 +98,13 @@ final class Companion {
 
     private func callChanged(mic on: Bool) {
         inCall = on || cameraOn
+        stage.setCaptureHidden(inCall)
         syncCare()
     }
 
     private func checkCamera() {
         let cam = MicMonitor.cameraInUse()
-        if cam != cameraOn { cameraOn = cam; inCall = mic.inCall || cam; syncCare() }
+        if cam != cameraOn { cameraOn = cam; inCall = mic.inCall || cam; stage.setCaptureHidden(inCall); syncCare() }
         if let until = quietUntil, until <= .now {
             quietUntil = nil
             UserDefaults.standard.removeObject(forKey: "quietUntil")

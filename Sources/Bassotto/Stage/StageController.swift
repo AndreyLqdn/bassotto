@@ -30,6 +30,9 @@ final class StageController: NSObject {
     /// Today's one thing (shown in the pill under him), nil when there's none or it's done.
     @ObservationIgnored var oneThingText: () -> String? = { nil }
     @ObservationIgnored private var shownNote: String?
+    @ObservationIgnored private var walking = false
+    @ObservationIgnored private var walkStep = 0
+    @ObservationIgnored private var walkTimer: Timer?
     /// True while he should keep quiet (a call, focus mode): no sounds, no cards.
     @ObservationIgnored var isQuiet: () -> Bool = { false }
     /// Seconds of inactivity before he falls asleep (shorter at bedtime).
@@ -216,17 +219,22 @@ final class StageController: NSObject {
 
     /// Her spot if she dragged him, otherwise on the Dock's top edge just left of the Trash.
     @objc func place() {
-        guard let screen = NSScreen.screens.first, let panel else { return }
+        guard !walking, let panel, let origin = restingOrigin() else { return }
+        panel.setFrameOrigin(origin)
+    }
+
+    /// Where he lies: her spot if she dragged him, otherwise on the Dock just left of the Trash.
+    private func restingOrigin() -> CGPoint? {
+        guard let screen = NSScreen.screens.first, let panel else { return nil }
         if let custom = settings.customOrigin, NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -20, dy: -20).contains(custom) }) {
-            panel.setFrameOrigin(custom)
-            return
+            return custom
         }
         let visible = screen.visibleFrame
         let trashX = DockGeometry.trashCenterX(on: screen)
         let size = dog?.size ?? SpriteDog.baseSize
         let canvas = panel.frame.size
         let x = min(max(trashX - size.width / 2 - 26, visible.minX), visible.maxX - canvas.width)
-        panel.setFrameOrigin(CGPoint(x: x - 20, y: visible.minY - (dog?.barArea ?? 26) - 4))
+        return CGPoint(x: x - 20, y: visible.minY - (dog?.barArea ?? 26) - 4)
     }
 
     func resetPosition() {
@@ -253,7 +261,7 @@ final class StageController: NSObject {
     /// Front paws tap along as she types: one paw per key, alternating, back down when she stops.
     /// Reads the system keystroke counter (how many, never which): no permission needed.
     private func followTyping() {
-        guard isVisible, !asleep, !reduceMotion, let dog else { return }
+        guard isVisible, !walking, !asleep, !reduceMotion, let dog else { return }
         let now = Self.keyCount()
         defer { lastKeyCount = now }
         if now > lastKeyCount {
@@ -268,7 +276,7 @@ final class StageController: NSObject {
     /// The pill under him: the timer (and her one thing) while a session runs, otherwise
     /// just her one thing for today, if she set one.
     func updateFocusText() {
-        guard let dog else { return }
+        guard let dog, !walking, isVisible else { return }
         dog.reduceMotion = reduceMotion
         let task = oneThingText()
         if focus.isRunning {
@@ -277,7 +285,7 @@ final class StageController: NSObject {
             let time = String(format: "%d:%02d", s / 60, s % 60)
             dog.setFocusText(task.map { "\(time) · \($0)" } ?? time)
         } else if let task, settings.showOneThing {
-            if shownNote != task { shownNote = task; dog.showNotePill("☆ " + task) }
+            if shownNote != task { shownNote = task; dog.showNotePill(task) }
         } else if shownNote != nil {
             shownNote = nil
             dog.hideFocusBar()
@@ -330,6 +338,8 @@ final class StageController: NSObject {
         case "Tink": chime.start()
         case "Glass": chime.alarm()
         case "Woof": chime.woof()
+        case "Goodnight": chime.sleepyBark()
+        case "Bark": chime.happyBarks()
         default: NSSound(named: NSSound.Name(name))?.play()
         }
     }
@@ -368,12 +378,104 @@ final class StageController: NSObject {
 
     // MARK: Menu actions
 
+    /// Put to bed: he stands up and walks off the nearest edge of the screen.
+    /// Wake up: he trots back in, lies down in his spot and wags.
     func toggleVisible() {
-        isVisible.toggle()
-        if isVisible { place(); panel?.orderFrontRegardless() } else { panel?.orderOut(nil) }
+        guard !walking else { return }
+        isVisible ? putToBed() : wakeUp()
+    }
+
+    private func putToBed() {
+        guard let panel, let dog else { return }
+        isVisible = false
+        wakeIfAsleep()
+        play("Goodnight")
+        guard !reduceMotion, let screen = panel.screen ?? NSScreen.main else { panel.orderOut(nil); return }
+        walking = true
+        hud.hide()
+        dog.say("Night night 🌙", seconds: 1.4)
+        let goRight = panel.frame.midX >= screen.frame.midX
+        let target = goRight ? screen.frame.maxX + 10 : screen.frame.minX - panel.frame.width - 10
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            self?.walk(to: target, facingLeft: !goRight) {
+                panel.orderOut(nil)
+                dog.setWalking(false)
+                dog.show(.awake)
+                self?.walking = false
+                self?.shownNote = nil
+            }
+        }
+    }
+
+    private func wakeUp() {
+        guard let panel, let dog, let home = restingOrigin() else { return }
+        isVisible = true
+        play("Bark")
+        guard !reduceMotion, let screen = NSScreen.screens.first else {
+            panel.setFrameOrigin(home)
+            panel.orderFrontRegardless()
+            return
+        }
+        walking = true
+        let fromRight = home.x + panel.frame.width / 2 >= screen.frame.midX
+        let start = fromRight ? screen.frame.maxX + 10 : screen.frame.minX - panel.frame.width - 10
+        panel.setFrameOrigin(CGPoint(x: start, y: home.y))
+        dog.setWalking(true, facingLeft: fromRight)
+        dog.show(.walkA)
+        panel.orderFrontRegardless()
+        walk(to: home.x, facingLeft: fromRight) { [weak self] in
+            // Home: lie down, then a happy wag and a few hearts.
+            dog.setWalking(false)
+            dog.show(.awake)
+            dog.wag(times: 6)
+            dog.burstHearts()
+            dog.say("I'm back! 🐾", seconds: 2)
+            self?.walking = false
+            self?.shownNote = nil
+            self?.updateFocusText()
+        }
+    }
+
+    /// Trots the window to `x`: a 4-step leg cycle (reach, pass, reach, pass) every 0.1 s,
+    /// bouncing on each step, at a pace that matches the legs (~170 pt/s).
+    private func walk(to x: CGFloat, facingLeft: Bool, done: @escaping @MainActor () -> Void) {
+        guard let panel, let dog else { return }
+        let cycle: [SpriteDog.Pose] = [.walkA, .walkPass, .walkB, .walkPass]
+        dog.setWalking(true, facingLeft: facingLeft)
+        dog.show(.walkA)
+        dog.trot(true, step: 0.1)
+        walkStep = 0
+        walkTimer?.invalidate()
+        walkTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let dog = self.dog else { return }
+                self.walkStep += 1
+                dog.show(cycle[self.walkStep % cycle.count])
+            }
+        }
+        let duration = min(max(abs(x - panel.frame.minX) / 170, 1.2), 6)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: .linear)
+            panel.animator().setFrameOrigin(CGPoint(x: x, y: panel.frame.minY))
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                self?.walkTimer?.invalidate()
+                self?.walkTimer = nil
+                self?.dog?.trot(false)
+                done()
+            }
+        })
     }
 
     func applyCoat() { dog?.setCoat(settings.coat) }
+
+    /// During calls he (and his banners) are left out of screen sharing and recordings;
+    /// the rest of the time he shows up in screenshots like any window.
+    func setCaptureHidden(_ hidden: Bool) {
+        panel?.sharingType = hidden ? .none : .readOnly
+        hud.captureHidden = hidden
+    }
 
     func applyAccessory() { dog?.setAccessory(settings.accessory == .none ? nil : settings.accessory.rawValue) }
 

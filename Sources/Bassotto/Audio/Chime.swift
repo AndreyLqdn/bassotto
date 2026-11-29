@@ -28,6 +28,9 @@ final class Chime {
     private lazy var alarmBuffer = Chime.renderAlarm()
     private lazy var popBuffer = Chime.renderPop()
     private lazy var woofBuffer = Chime.renderWoof()
+    private lazy var goodnightBuffer = Chime.renderGoodnight()
+    private lazy var happyBarksBuffer = Chime.renderBarks(pitch: 1.0, count: 2, loudness: 1.0)
+    private lazy var sleepyBarkBuffer = Chime.renderBarks(pitch: 0.82, count: 1, loudness: 0.7)
 
     init() {}
 
@@ -44,6 +47,15 @@ final class Chime {
 
     /// A small, soft "wuf": something arrived from your person.
     func woof() { play(woofBuffer) }
+
+    /// "Bau bau!": two happy little barks (waking up).
+    func happyBarks() { play(happyBarksBuffer) }
+
+    /// One lower, softer "bau" (off to bed).
+    func sleepyBark() { play(sleepyBarkBuffer) }
+
+    /// A slow, soft lullaby fall (G–E–C): off to bed.
+    func goodnight() { play(goodnightBuffer) }
 
     /// Stops whatever is playing with a 50 ms fade to avoid clicks.
     func stop() {
@@ -154,6 +166,50 @@ final class Chime {
         return makeBuffer(samples)
     }
 
+    /// A small dog's bark, "bau": a buzzy voiced source (pitch jumps up, then falls, with a
+    /// little jitter) shaped by an open "a" vowel (formants ~ 900 Hz and ~ 2 kHz), a hard
+    /// attack and a quick decay, plus a breath of noise at the start. `count` barks in a row.
+    private static func renderBarks(pitch: Double, count: Int, loudness: Double) -> AVAudioPCMBuffer? {
+        let barkLength = 0.17, gap = 0.12
+        let duration = Double(count) * barkLength + Double(count - 1) * gap + 0.06
+        var samples = [Float](repeating: 0, count: Int(duration * sampleRate))
+        var seed: UInt32 = 0xB0A0_BA00
+        func noise() -> Double {
+            seed = seed &* 1664525 &+ 1013904223
+            return Double(Int32(bitPattern: seed)) / Double(Int32.max)
+        }
+        for b in 0..<count {
+            let start = Int(Double(b) * (barkLength + gap) * sampleRate)
+            let up = b == count - 1 ? 1.0 : 1.06          // the first "bau" a touch higher
+            var phase = 0.0, lp = 0.0
+            for n in 0..<Int(barkLength * sampleRate) where start + n < samples.count {
+                let t = Double(n) / sampleRate
+                // Pitch: 520 Hz → ~700 Hz in 25 ms, then down to ~420 Hz.
+                var f = t < 0.025 ? 520 + 180 * (t / 0.025) : 420 + 280 * exp(-(t - 0.025) / 0.06)
+                f *= pitch * up * (1 + 0.015 * sin(t * 2 * .pi * 33))   // a bit of growl
+                phase += 2 * .pi * f / sampleRate
+                var voiced = 0.0
+                for k in 1...12 {
+                    let fk = f * Double(k)
+                    let formants = exp(-pow((fk - 900) / 380, 2)) + 0.6 * exp(-pow((fk - 2000) / 500, 2))
+                        + 0.25 * exp(-pow((fk - 3200) / 700, 2))
+                    voiced += sin(phase * Double(k)) * formants / Double(k).squareRoot()
+                }
+                lp += 0.3 * (noise() - lp)
+                let env = min(t / 0.006, 1) * exp(-max(t - 0.05, 0) / 0.045)
+                let breath = min(t / 0.003, 1) * exp(-t / 0.018)
+                samples[start + n] += Float(loudness * (0.6 * voiced * env + 0.5 * lp * breath + 0.12 * lp * env))
+            }
+        }
+        return makeBuffer(samples)
+    }
+
+    private static func renderGoodnight() -> AVAudioPCMBuffer? {
+        let notes = [Note(freq: 783.99, at: 0.0, gain: 0.55), Note(freq: 659.25, at: 0.26, gain: 0.5),
+                     Note(freq: 523.25, at: 0.52, gain: 0.5), Note(freq: 392.0, at: 0.86, gain: 0.35)]
+        return render(notes, duration: 2.0, decay: 0.55) { t in t > 1.6 ? max(0, (2.0 - t) / 0.4) : 1 }
+    }
+
     /// A little dog's soft "wuf" (~0.24 s): a breathy puff, then a voiced bark whose pitch
     /// jumps up and falls away, with harmonics shaped like an "oo" vowel.
     private static func renderWoof() -> AVAudioPCMBuffer? {
@@ -238,7 +294,8 @@ final class Chime {
 
     /// Rendered buffers by name, for offline checks (no engine involved).
     static func renderAllForTesting() -> [(String, AVAudioPCMBuffer)] {
-        [("start", renderStart()), ("alarm", renderAlarm()), ("softPop", renderPop()), ("woof", renderWoof())]
+        [("start", renderStart()), ("alarm", renderAlarm()), ("softPop", renderPop()), ("woof", renderWoof()),
+         ("bau-bau", renderBarks(pitch: 1.0, count: 2, loudness: 1.0)), ("bau-sleepy", renderBarks(pitch: 0.82, count: 1, loudness: 0.7))]
             .compactMap { name, buf in buf.map { (name, $0) } }
     }
 }
