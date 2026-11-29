@@ -80,6 +80,8 @@ final class AppSettings {
     var quietDuringCalls: Bool { didSet { defaults.set(quietDuringCalls, forKey: "quietDuringCalls") } }
     /// A heads-up a few minutes before calendar events.
     var meetingHeadsUp: Bool { didSet { defaults.set(meetingHeadsUp, forKey: "meetingHeadsUp") } }
+    /// Show today's one thing in a little pill under him.
+    var showOneThing: Bool { didSet { defaults.set(showOneThing, forKey: "showOneThing") } }
     var meetingLeadMinutes: Int { didSet { defaults.set(meetingLeadMinutes, forKey: "meetingLeadMinutes") } }
     /// Share an approximate location with her person (for the distance between you).
     var shareLocation: Bool { didSet { defaults.set(shareLocation, forKey: "shareLocation") } }
@@ -117,6 +119,7 @@ final class AppSettings {
         eyeBreaks = defaults.object(forKey: "eyeBreaks") as? Bool ?? false
         quietDuringCalls = defaults.object(forKey: "quietDuringCalls") as? Bool ?? true
         meetingHeadsUp = defaults.object(forKey: "meetingHeadsUp") as? Bool ?? false
+        showOneThing = defaults.object(forKey: "showOneThing") as? Bool ?? true
         meetingLeadMinutes = Self.int(defaults, "meetingLeadMinutes", 5)
         shareLocation = defaults.object(forKey: "shareLocation") as? Bool ?? false
         let scale = defaults.double(forKey: "dogScale")

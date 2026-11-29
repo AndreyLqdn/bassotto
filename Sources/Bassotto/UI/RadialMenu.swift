@@ -158,12 +158,12 @@ final class RadialMenu {
 
 private enum RadialMenuLayout {
     static let buttonSize: CGFloat = 44
-    static let radius: CGFloat = 80
+    static let radius: CGFloat = 100
     static let startAngle: Double = 160
     static let endAngle: Double = 20
     /// Distance from the panel's bottom edge to the arc's center.
     static let centerInset: CGFloat = 24
-    static let panelSize = CGSize(width: 320, height: 180)
+    static let panelSize = CGSize(width: 460, height: 220)
 
     /// Offset of button `index` of `count` from the arc's center (top-left coordinates, y down).
     static func offset(index: Int, count: Int) -> CGSize {

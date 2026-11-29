@@ -5,7 +5,12 @@ import QuartzCore
 /// FILL mask painted with the coat colour, so one set of drawings works for every coat.
 /// Pose swaps, the wag, the Zzz and the focus bar are Core Animation: ~0% CPU.
 final class SpriteDog: NSView {
-    enum Pose: String, CaseIterable { case awake, blink, asleep, tail, typeLeft = "type-left", typeRight = "type-right", tired, yawn }
+    enum Pose: String, CaseIterable { case awake, blink, asleep, tail, typeLeft = "type-left", typeRight = "type-right", tired, yawn
+        case tiredTypeLeft = "tired-type-left", tiredTypeRight = "tired-type-right", tiredTail = "tired-tail"
+    }
+
+    /// His face for the moment. When tired, every pose keeps the sleepy face (typing, wagging…).
+    enum Mood { case normal, tired }
 
     /// Size at scale 1 (points). Sprites are 720×288 px, sharp up to scale 2 on Retina.
     static let baseSize = CGSize(width: 180, height: 94)
@@ -21,8 +26,15 @@ final class SpriteDog: NSView {
 
     /// A click without dragging (fired after the double-click interval, so it never doubles up).
     var onClick: () -> Void = {}
-    /// Two quick clicks: the quick menu.
+    /// Two quick clicks.
     var onDoubleClick: () -> Void = {}
+    /// A click on the heart or the polaroid he's holding.
+    var onBadgeClick: () -> Void = {}
+    /// Calmer: no pulsing, swinging or floating hearts.
+    var reduceMotion = false
+    var mood: Mood = .normal {
+        didSet { if mood != oldValue { show(pose) } }
+    }
     /// Dragging moves the whole window; called with the drag delta, then once when released.
     var onDrag: (CGSize) -> Void = { _ in }
     var onDragEnd: () -> Void = {}
@@ -32,6 +44,10 @@ final class SpriteDog: NSView {
     private let fillMask = CALayer()
     private let line = CALayer()
     private let accessory = CALayer()
+    private let heart = CALayer()
+    private let polaroid = CALayer()
+    private let polaroidPhoto = CALayer()
+    private var downOnBadge = false
     private var pendingClick: DispatchWorkItem?
     private let bar = CALayer()
     private let barFill = CALayer()
@@ -74,6 +90,7 @@ final class SpriteDog: NSView {
         layer?.addSublayer(body)
         buildFocusBar(width: max(140, size.width - 16), canvasWidth: canvas.width)
         buildBubble()
+        buildBadges()
         show(.awake)
     }
 
@@ -91,12 +108,20 @@ final class SpriteDog: NSView {
 
     // Only the dog takes clicks; the empty space around him falls through.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        body.frame.insetBy(dx: 6, dy: 2).contains(convert(point, from: superview)) ? self : nil
+        let p = convert(point, from: superview)
+        if badgeHit(p) { return self }
+        return body.frame.insetBy(dx: 6, dy: 2).contains(p) ? self : nil
     }
 
     override func mouseDown(with event: NSEvent) {
         dragStart = NSEvent.mouseLocation
         dragged = false
+        downOnBadge = badgeHit(convert(event.locationInWindow, from: nil))
+    }
+
+    private func badgeHit(_ p: CGPoint) -> Bool {
+        (!heart.isHidden && heart.frame.insetBy(dx: -6, dy: -6).contains(p))
+            || (!polaroid.isHidden && polaroid.frame.insetBy(dx: -4, dy: -4).contains(p))
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -113,6 +138,7 @@ final class SpriteDog: NSView {
         defer { dragStart = nil }
         if dragged { onDragEnd(); return }
         pendingClick?.cancel()
+        if downOnBadge { downOnBadge = false; onBadgeClick(); return }
         if event.clickCount >= 2 {
             onDoubleClick()
             return
@@ -144,14 +170,14 @@ final class SpriteDog: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let s = window?.backingScaleFactor ?? 2
-        [body, fill, fillMask, line, accessory, bar, barFill, ringTrack, ring, barText, bubble, bubbleText].forEach { $0.contentsScale = s }
+        [body, fill, fillMask, line, accessory, heart, polaroid, polaroidPhoto, bar, barFill, ringTrack, ring, barText, bubble, bubbleText].forEach { $0.contentsScale = s }
         zzz.forEach { $0.contentsScale = s }
     }
 
     // MARK: Poses
 
     func show(_ pose: Pose) {
-        guard let img = images[pose] else { return }
+        guard let img = images[drawn(pose)] ?? images[pose] else { return }
         self.pose = pose
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -159,6 +185,18 @@ final class SpriteDog: NSView {
         fillMask.contents = img.fill
         accessory.isHidden = accessory.contents == nil || pose == .asleep
         CATransaction.commit()
+    }
+
+    /// The frame actually drawn for a pose in the current mood.
+    private func drawn(_ pose: Pose) -> Pose {
+        guard mood == .tired else { return pose }
+        switch pose {
+        case .awake, .blink: return .tired
+        case .typeLeft: return images[.tiredTypeLeft] != nil ? .tiredTypeLeft : .tired
+        case .typeRight: return images[.tiredTypeRight] != nil ? .tiredTypeRight : .tired
+        case .tail: return images[.tiredTail] != nil ? .tiredTail : .tired
+        default: return pose
+        }
     }
 
     func setCoat(_ color: CGColor) {
@@ -228,6 +266,7 @@ final class SpriteDog: NSView {
         bar.addSublayer(ring)
 
         barText.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)
+        barText.truncationMode = .end
         barText.fontSize = 11
         barText.foregroundColor = Self.ink
         barText.alignmentMode = .center
@@ -236,8 +275,38 @@ final class SpriteDog: NSView {
         layer?.addSublayer(bar)
     }
 
+    /// Sizes the pill to its text (between a minimum and the window width).
+    private func layoutBar(text: String, ring showRing: Bool) {
+        let h = Self.barHeight
+        let font = barText.font as! NSFont
+        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
+        let lead: CGFloat = showRing ? h + 2 : 10
+        let canvasWidth = bounds.width
+        let width = min(max(showRing ? 140 : 60, lead + textWidth + 12), canvasWidth - 8)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bar.frame = CGRect(x: (canvasWidth - width) / 2, y: 3, width: width, height: h)
+        barText.frame = CGRect(x: lead, y: (h - 14) / 2, width: width - lead - 8, height: 14)
+        barText.alignmentMode = showRing ? .left : .center
+        barText.string = text
+        ringTrack.isHidden = !showRing
+        ring.isHidden = !showRing
+        barFill.isHidden = !showRing
+        barFill.frame.size.height = h
+        CATransaction.commit()
+    }
+
+    /// A small pill with today's one thing, when no timer is running.
+    func showNotePill(_ text: String) {
+        barFill.removeAnimation(forKey: "drain")
+        ring.removeAnimation(forKey: "unwind")
+        layoutBar(text: text, ring: false)
+        bar.isHidden = false
+    }
+
     /// Shows the bar and lets Core Animation empty the fill and the ring over `remaining` seconds.
     func showFocusBar(total: TimeInterval, remaining: TimeInterval) {
+        layoutBar(text: (barText.string as? String) ?? "", ring: true)
         bar.isHidden = false
         let fraction = CGFloat(remaining / max(total, 1))
         CATransaction.begin()
@@ -254,6 +323,7 @@ final class SpriteDog: NSView {
         barFill.add(drain, forKey: "drain")
 
         let unwind = CABasicAnimation(keyPath: "strokeEnd")
+        unwind.beginTime = CACurrentMediaTime()
         unwind.fromValue = fraction
         unwind.toValue = 0
         unwind.duration = remaining
@@ -261,18 +331,150 @@ final class SpriteDog: NSView {
         ring.add(unwind, forKey: "unwind")
     }
 
-    /// The time left, written inside the bar ("24:12").
+    /// The time left (and her one thing), written inside the bar ("24:12 · Finish the deck").
     func setFocusText(_ text: String) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        barText.string = text
-        CATransaction.commit()
+        guard (barText.string as? String) != text else { return }
+        let oldWidth = bar.frame.width
+        let drain = barFill.animation(forKey: "drain")
+        layoutBar(text: text, ring: true)
+        // Keep the draining fill proportional if the pill changed width.
+        if bar.frame.width != oldWidth, drain != nil, let p = barFill.presentation() {
+            let fraction = p.bounds.width / max(oldWidth, 1)
+            let remaining = (ring.animation(forKey: "unwind") as? CABasicAnimation).map { a in
+                max(0, a.duration - (CACurrentMediaTime() - a.beginTime))
+            } ?? 0
+            let d = CABasicAnimation(keyPath: "bounds.size.width")
+            d.fromValue = bar.frame.width * fraction
+            d.toValue = 0
+            d.duration = remaining
+            barFill.add(d, forKey: "drain")
+        }
     }
 
     func hideFocusBar() {
         barFill.removeAnimation(forKey: "drain")
         ring.removeAnimation(forKey: "unwind")
         bar.isHidden = true
+    }
+
+    // MARK: Heart and polaroid (something arrived for her)
+
+    private func buildBadges() {
+        let d: CGFloat = 22
+        heart.bounds = CGRect(x: 0, y: 0, width: d, height: d)
+        heart.contents = Self.symbol("heart.fill", size: d, color: NSColor(srgbRed: 1, green: 0.36, blue: 0.5, alpha: 1))
+        heart.contentsGravity = .resizeAspect
+        heart.shadowColor = CGColor(gray: 0, alpha: 1)
+        heart.shadowOpacity = 0.18
+        heart.shadowRadius = 2
+        heart.shadowOffset = CGSize(width: 0, height: -1)
+        heart.isHidden = true
+        layer?.addSublayer(heart)
+
+        let k = min(scale, 1.4), w: CGFloat = 30 * k, h: CGFloat = 36 * k, m: CGFloat = 2.5 * k
+        polaroid.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        polaroid.anchorPoint = CGPoint(x: 0.5, y: 1)          // hangs from his mouth
+        polaroid.backgroundColor = CGColor(gray: 1, alpha: 1)
+        polaroid.cornerRadius = 1.5
+        polaroid.borderColor = CGColor(gray: 0, alpha: 0.12)
+        polaroid.borderWidth = 0.5
+        polaroid.shadowColor = CGColor(gray: 0, alpha: 1)
+        polaroid.shadowOpacity = 0.25
+        polaroid.shadowRadius = 3
+        polaroid.shadowOffset = CGSize(width: 0, height: -1.5)
+        polaroidPhoto.frame = CGRect(x: m, y: h - m - (w - 2 * m), width: w - 2 * m, height: w - 2 * m)
+        polaroidPhoto.contentsGravity = .resizeAspectFill
+        polaroidPhoto.masksToBounds = true
+        polaroidPhoto.backgroundColor = CGColor(gray: 0.9, alpha: 1)
+        polaroid.addSublayer(polaroidPhoto)
+        polaroid.isHidden = true
+        layer?.addSublayer(polaroid)
+    }
+
+    private static func symbol(_ name: String, size: CGFloat, color: NSColor) -> CGImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .bold)
+            .applying(.init(paletteColors: [color]))
+        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return nil }
+        let out = NSImage(size: CGSize(width: size * 2, height: size * 2), flipped: false) { rect in
+            img.draw(in: rect.insetBy(dx: size * 0.1, dy: size * 0.1)); return true
+        }
+        return out.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
+    /// A pulsing heart by his head: there's a message waiting. Click it to open the chat.
+    func showHeart(_ on: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        heart.position = CGPoint(x: body.frame.minX + size.width * 0.37, y: body.frame.maxY - size.height * 0.2)
+        heart.isHidden = !on
+        CATransaction.commit()
+        heart.removeAllAnimations()
+        guard on else { return }
+        let pop = CASpringAnimation(keyPath: "transform.scale")
+        pop.fromValue = 0.2; pop.toValue = 1
+        pop.damping = 9; pop.duration = pop.settlingDuration
+        heart.add(pop, forKey: "pop")
+        guard !reduceMotion else { return }
+        let pulse = CABasicAnimation(keyPath: "transform.scale")
+        pulse.fromValue = 1; pulse.toValue = 1.2
+        pulse.duration = 0.55; pulse.autoreverses = true; pulse.repeatCount = .infinity
+        pulse.beginTime = CACurrentMediaTime() + 0.5
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        heart.add(pulse, forKey: "pulse")
+    }
+
+    /// A few little hearts float up from his head (a "thinking of you").
+    func burstHearts() {
+        guard !reduceMotion else { return }
+        let origin = CGPoint(x: body.frame.minX + size.width * 0.3, y: body.frame.maxY - 6)
+        let image = Self.symbol("heart.fill", size: 14, color: NSColor(srgbRed: 1, green: 0.42, blue: 0.55, alpha: 1))
+        for i in 0..<5 {
+            let h = CALayer()
+            h.contents = image
+            h.bounds = CGRect(x: 0, y: 0, width: 13, height: 13)
+            h.position = origin
+            h.opacity = 0
+            layer?.addSublayer(h)
+            let dx = CGFloat.random(in: -26...26)
+            let rise = CABasicAnimation(keyPath: "position")
+            rise.fromValue = NSValue(point: origin)
+            rise.toValue = NSValue(point: CGPoint(x: origin.x + dx, y: origin.y + CGFloat.random(in: 34...52)))
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0, 1, 1, 0]; fade.keyTimes = [0, 0.15, 0.6, 1]
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.5; grow.toValue = 1.15
+            let g = CAAnimationGroup()
+            g.animations = [rise, fade, grow]
+            g.duration = 1.6
+            g.beginTime = CACurrentMediaTime() + Double(i) * 0.14
+            g.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            g.fillMode = .backwards
+            h.add(g, forKey: "float")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6 + Double(i) * 0.14) { h.removeFromSuperlayer() }
+        }
+    }
+
+    /// He holds the photo she was sent in his mouth, as a little polaroid. nil puts it down.
+    func showPolaroid(_ photo: CGImage?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        polaroid.position = CGPoint(x: body.frame.minX + size.width * 0.24, y: body.frame.minY + size.height * 0.43)
+        polaroidPhoto.contents = photo
+        polaroid.isHidden = photo == nil
+        polaroid.transform = CATransform3DMakeRotation(-0.12, 0, 0, 1)
+        CATransaction.commit()
+        polaroid.removeAllAnimations()
+        guard photo != nil else { return }
+        let drop = CASpringAnimation(keyPath: "transform.scale")
+        drop.fromValue = 0.3; drop.toValue = 1
+        drop.damping = 10; drop.duration = drop.settlingDuration
+        polaroid.add(drop, forKey: "drop")
+        guard !reduceMotion else { return }
+        let swing = CABasicAnimation(keyPath: "transform.rotation.z")
+        swing.fromValue = -0.16; swing.toValue = -0.06
+        swing.duration = 1.4; swing.autoreverses = true; swing.repeatCount = .infinity
+        swing.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        polaroid.add(swing, forKey: "swing")
     }
 
     // MARK: Bubble

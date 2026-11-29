@@ -21,8 +21,13 @@ final class StageController: NSObject {
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private(set) var asleep = false
     @ObservationIgnored var busyUntil = Date.distantPast
-    /// Double-click on him (the quick menu).
-    @ObservationIgnored var onDoubleClick: () -> Void = {}
+    /// One click on him: the quick menu.
+    @ObservationIgnored var onTap: () -> Void = {}
+    /// A click on the heart or the polaroid he's holding: open the chat.
+    @ObservationIgnored var onBadgeClick: () -> Void = {}
+    /// Today's one thing (shown in the pill under him), nil when there's none or it's done.
+    @ObservationIgnored var oneThingText: () -> String? = { nil }
+    @ObservationIgnored private var shownNote: String?
     /// True while he should keep quiet (a call, focus mode): no sounds, no cards.
     @ObservationIgnored var isQuiet: () -> Bool = { false }
     /// Seconds of inactivity before he falls asleep (shorter at bedtime).
@@ -76,14 +81,18 @@ final class StageController: NSObject {
         let dog = SpriteDog(scale: settings.dogScale)
         dog.onClick = { [weak self] in self?.click() }
         dog.onDrag = { [weak self] d in self?.drag(by: d) }
+        // Two (or more) quick clicks: start or stop a focus session.
         dog.onDoubleClick = { [weak self] in
             guard let self else { return }
             self.chime.stop()
-            if self.wakeIfAsleep() { return }
-            self.onDoubleClick()
+            self.wakeIfAsleep()
+            self.focus.toggle(minutes: self.settings.focusMinutes)
         }
+        dog.onBadgeClick = { [weak self] in self?.onBadgeClick() }
+        dog.reduceMotion = settings.reduceMotion
         dog.setAccessory(settings.accessory == .none ? nil : settings.accessory.rawValue)
-        if let old = self.dog { dog.restPose = old.restPose }
+        if let old = self.dog { dog.mood = old.mood }
+        shownNote = nil
         dog.onDragEnd = { [weak self] in self?.settings.customOrigin = self?.panel?.frame.origin }
         dog.setCoat(settings.coat.color)
         let bottomLeft = panel.frame.origin
@@ -108,7 +117,7 @@ final class StageController: NSObject {
         if mode == .focus {
             dog?.say("Focus: \(minutes) min")
             hud.show(icon: "timer", tint: [.orange, .pink], title: "Focus · \(minutes) min",
-                     message: "I'll keep watch. You've got this.",
+                     message: oneThingText().map { "On: \($0)" } ?? "I'll keep watch. You've got this.",
                      buttons: [.init(title: "Stop") { [weak self] in self?.focus.stop() },
                                .init(title: "+5m") { [weak self] in self?.focus.extend(minutes: 5) }],
                      dismissAfter: 4)
@@ -120,6 +129,7 @@ final class StageController: NSObject {
 
     private func sessionEnded(_ mode: FocusTimer.Mode, finished: Bool) {
         dog?.hideFocusBar()
+        shownNote = nil
         guard finished else { dog?.say("Stopped"); return }
         wakeIfAsleep()
         dog?.wag(times: 5)
@@ -232,16 +242,9 @@ final class StageController: NSObject {
         chime.stop()
         guard let dog else { return }
         if wakeIfAsleep() { return }
-        switch settings.clickAction {
-        case .greet:
-            busyUntil = Date().addingTimeInterval(1.2)
-            dog.wag(times: 4)
-            play("Pop")
-        case .focus:
-            focus.toggle(minutes: settings.focusMinutes)
-        case .dashboard:
-            openDashboard()
-        }
+        busyUntil = Date().addingTimeInterval(0.8)
+        dog.wag(times: 1)
+        onTap()
     }
 
     /// Front paws tap along as she types: one paw per key, alternating, back down when she stops.
@@ -259,10 +262,23 @@ final class StageController: NSObject {
         }
     }
 
-    private func updateFocusText() {
-        guard focus.isRunning else { return }
-        let s = Int(focus.remaining.rounded(.up))
-        dog?.setFocusText(String(format: "%d:%02d", s / 60, s % 60))
+    /// The pill under him: the timer (and her one thing) while a session runs, otherwise
+    /// just her one thing for today, if she set one.
+    func updateFocusText() {
+        guard let dog else { return }
+        dog.reduceMotion = reduceMotion
+        let task = oneThingText()
+        if focus.isRunning {
+            shownNote = nil
+            let s = Int(focus.remaining.rounded(.up))
+            let time = String(format: "%d:%02d", s / 60, s % 60)
+            dog.setFocusText(task.map { "\(time) · \($0)" } ?? time)
+        } else if let task, settings.showOneThing {
+            if shownNote != task { shownNote = task; dog.showNotePill("☆ " + task) }
+        } else if shownNote != nil {
+            shownNote = nil
+            dog.hideFocusBar()
+        }
     }
 
     private func checkIdle() {
@@ -290,7 +306,7 @@ final class StageController: NSObject {
     private var isTyping: Bool { Date().timeIntervalSince(lastTypedAt) < 1.5 }
 
     private func maybeBlink() {
-        guard isVisible, !asleep, !isTyping, Date() >= busyUntil, Bool.random(), let dog, dog.pose == .awake, dog.restPose == .awake else { return }
+        guard isVisible, !asleep, !isTyping, Date() >= busyUntil, Bool.random(), let dog, dog.pose == .awake, dog.mood == .normal else { return }
         dog.show(.blink)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             guard let self, !self.asleep, self.dog?.pose == .blink else { return }

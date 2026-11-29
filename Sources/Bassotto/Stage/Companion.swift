@@ -51,7 +51,7 @@ final class Companion {
 
     func start() {
         stage.isQuiet = { [weak self] in self?.isQuiet ?? false }
-        stage.onDoubleClick = { [weak self] in self?.showQuickMenu() }
+        stage.onTap = { [weak self] in self?.showQuickMenu() }
 
         mic.onChange = { [weak self] on in self?.callChanged(mic: on) }
         mic.start()
@@ -141,17 +141,21 @@ final class Companion {
         if phase != bedtimePhase {
             let line = bedtime.transitionLine(from: bedtimePhase)
             bedtimePhase = phase
-            dog.restPose = phase == .awake ? .awake : .tired
+            dog.mood = phase == .awake ? .normal : .tired
             stage.sleepAfterOverride = phase == .bedtime ? 120 : nil
             if phase != .awake, let line, !isQuiet { yawn(); dog.say(line, seconds: 4) }
-        } else if phase != .awake, !stage.asleep, Date().timeIntervalSince(lastYawn) > (phase == .bedtime ? 180 : 600) {
+        } else if phase != .awake, !stage.asleep, Date().timeIntervalSince(lastYawn) > nextYawnIn {
             yawn()
         }
     }
 
+    /// Seconds until the next little yawn (random, more often after bedtime).
+    @ObservationIgnored private var nextYawnIn: TimeInterval = 240
+
     private func yawn() {
-        guard let dog = stage.dog, !stage.asleep, !settings.reduceMotion else { return }
+        guard let dog = stage.dog, !stage.asleep, !settings.reduceMotion, !(stage.dog?.pose == .typeLeft || stage.dog?.pose == .typeRight) else { return }
         lastYawn = .now
+        nextYawnIn = bedtimePhase == .bedtime ? .random(in: 100...220) : .random(in: 150...360)
         stage.busyUntil = Date().addingTimeInterval(1.6)
         dog.show(.yawn)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in

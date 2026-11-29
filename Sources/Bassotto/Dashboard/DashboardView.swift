@@ -8,17 +8,17 @@ struct DashboardView: View {
     @Bindable var nav: DashboardNav
 
     enum Section: String, CaseIterable, Identifiable {
-        case today, dog, focus, messages, stats, settings
+        case today, onething, dog, focus, messages, stats, settings
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .today: "Today"; case .dog: "Your dog"; case .focus: "Focus"
+            case .today: "Today"; case .onething: "One Thing"; case .dog: "Your dog"; case .focus: "Focus"
             case .messages: "Messages"; case .stats: "Typing stats"; case .settings: "Settings"
             }
         }
         var icon: String {
             switch self {
-            case .today: "sun.horizon.fill"; case .dog: "pawprint.fill"; case .focus: "timer"
+            case .today: "sun.horizon.fill"; case .onething: "1.circle.fill"; case .dog: "pawprint.fill"; case .focus: "timer"
             case .messages: "bubble.left.and.bubble.right.fill"; case .stats: "chart.bar.fill"; case .settings: "gearshape.fill"
             }
         }
@@ -42,6 +42,7 @@ struct DashboardView: View {
             case .today:
                 OverviewPane(settings: app.settings, focus: app.focus, stats: app.stats, weather: app.weather,
                              oneThing: app.oneThing, distanceKm: app.distanceKm, partnerName: app.messenger.partnerName)
+            case .onething: OneThingPane(store: app.oneThing)
             case .dog: DogPane(settings: app.settings, stage: app.stage)
             case .focus: FocusPane(settings: app.settings, focus: app.focus)
             case .messages:
@@ -50,7 +51,7 @@ struct DashboardView: View {
                                  app.settings.shareLocation = on
                                  if on { app.location.requestAndStart() }
                              }))
-                    .onAppear { app.messenger.markAllRead() }
+                    .onAppear { app.clearMessageBadges() }
             case .stats: StatsPane(stats: app.stats)
             case .settings: SettingsPane(app: app, settings: app.settings, companion: app.companion)
             }
@@ -125,15 +126,12 @@ private struct DogPane: View {
             }
 
             Section {
-                Picker("Click action", selection: $settings.clickAction) {
-                    ForEach(ClickAction.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
+                Toggle("Show my one thing under him", isOn: $settings.showOneThing)
+                    .onChange(of: settings.showOneThing) { _, _ in stage.updateFocusText() }
             } header: {
-                Text("When you click him")
+                Text("Clicks")
             } footer: {
-                Text("Double-click him for the quick menu.")
+                Text("Click him for the quick menu. Double-click to start or stop a focus session.")
             }
 
             Section("Size") {

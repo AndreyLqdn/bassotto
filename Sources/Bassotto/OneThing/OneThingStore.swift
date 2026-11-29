@@ -40,6 +40,23 @@ final class OneThingStore {
         }
     }
 
+    /// What a past day's one thing was, and whether she finished it.
+    struct DayRecord: Codable, Identifiable, Hashable, Sendable {
+        var day: Date
+        var task: String
+        var done: Bool
+        var id: Date { day }
+    }
+
+    /// One day in the journal: its one thing (if any) and the notes written that day.
+    struct JournalDay: Identifiable {
+        let day: Date
+        let task: String?
+        let done: Bool
+        let notes: [Thought]
+        var id: Date { day }
+    }
+
     private struct Snapshot: Codable {
         var day: Date
         var task: String?
@@ -48,6 +65,7 @@ final class OneThingStore {
         var carriedOver: String?
         var thoughts: [Thought]
         var firedFollowUps: [String]
+        var history: [DayRecord]?
     }
 
     private(set) var task: String?
@@ -55,6 +73,8 @@ final class OneThingStore {
     private(set) var setAt: Date?
     private(set) var carriedOver: String?
     private(set) var thoughts: [Thought] = []
+    /// Past days' one things, newest first (kept for a year).
+    private(set) var history: [DayRecord] = []
 
     @ObservationIgnored private var day: Date
     @ObservationIgnored private var firedFollowUps: Set<String> = []
@@ -183,6 +203,11 @@ final class OneThingStore {
         let today = calendar.startOfDay(for: now)
         guard today != day else { return }
         let gap = calendar.dateComponents([.day], from: day, to: today).day ?? 0
+        if let task {
+            history.removeAll { calendar.isDate($0.day, inSameDayAs: day) }
+            history.insert(DayRecord(day: day, task: task, done: taskDone), at: 0)
+            if history.count > 366 { history.removeLast(history.count - 366) }
+        }
         if let task, !taskDone {
             carriedOver = task
         } else if task != nil || gap > 1 {
@@ -208,7 +233,26 @@ final class OneThingStore {
         carriedOver = snapshot.carriedOver
         thoughts = snapshot.thoughts
         firedFollowUps = Set(snapshot.firedFollowUps)
+        history = snapshot.history ?? []
     }
+
+    /// Every day with a one thing or a note, newest first (today included).
+    var journal: [JournalDay] {
+        var days: [Date: (task: String?, done: Bool)] = [:]
+        for r in history { days[calendar.startOfDay(for: r.day)] = (r.task, r.done) }
+        let today = calendar.startOfDay(for: .now)
+        if let task { days[today] = (task, taskDone) }
+        var notesByDay: [Date: [Thought]] = [:]
+        for t in thoughts { notesByDay[calendar.startOfDay(for: t.date), default: []].append(t) }
+        let all = Set(days.keys).union(notesByDay.keys).union([today])
+        return all.sorted(by: >).map { d in
+            JournalDay(day: d, task: days[d]?.task, done: days[d]?.done ?? false,
+                       notes: (notesByDay[d] ?? []).sorted { $0.date > $1.date })
+        }
+    }
+
+    /// How many past one things she finished (and out of how many).
+    var streak: (done: Int, total: Int) { (history.filter(\.done).count + (taskDone ? 1 : 0), history.count + (task != nil ? 1 : 0)) }
 
     private func save() {
         let snapshot = Snapshot(
@@ -218,7 +262,8 @@ final class OneThingStore {
             setAt: setAt,
             carriedOver: carriedOver,
             thoughts: thoughts,
-            firedFollowUps: firedFollowUps.sorted()
+            firedFollowUps: firedFollowUps.sorted(),
+            history: history
         )
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

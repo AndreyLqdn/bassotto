@@ -33,7 +33,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stage.openDashboard = { [unowned self] in dashboard.show() }
         stage.weather = weather
         stage.stats = stats
+        stage.oneThingText = { [unowned self] in oneThing.taskDone ? nil : oneThing.task }
+        stage.onBadgeClick = { [unowned self] in dashboard.show(section: .messages) }
         stage.start()
+
+        // Open at login is on by default (she can turn it off in Settings).
+        if !UserDefaults.standard.bool(forKey: "loginDefaulted") {
+            UserDefaults.standard.set(true, forKey: "loginDefaulted")
+            _ = LaunchAtLogin.set(true)
+        }
         stats.start()
         companion.extraMenuItems = { [unowned self] in
             guard messenger.isPaired else { return [] }
@@ -61,6 +69,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if OnboardingWindow.isNeeded { showOnboarding() }
     }
 
+    /// She's seen her messages: the dog puts down the polaroid and the heart.
+    func clearMessageBadges() {
+        messenger.markAllRead()
+        stage.dog?.showHeart(false)
+        stage.dog?.showPolaroid(nil)
+    }
+
     /// Distance between the two of you, when both locations are known.
     var distanceKm: Double? { location.coordinate.flatMap { messenger.distanceKm(from: $0) } }
 
@@ -73,17 +88,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stage.play("Pop")
         switch message.kind {
         case .ping:
+            stage.dog?.burstHearts()
             stage.dog?.say("\(from) is thinking of you ❤️", seconds: 5)
         case .photo:
-            stage.dog?.say("A photo from \(from)! 📸", seconds: 4)
-            stage.card(icon: "photo.fill", tint: [.pink], title: "\(from) sent a photo",
-                       message: "Saved in Pictures → Bassotto.",
-                       buttons: [.init(title: "Open", prominent: true) { [unowned self] in
-                                     if let url = message.photoURL { NSWorkspace.shared.open(url) }
-                                     messenger.markAllRead() },
-                                 .init(title: "Reply") { [unowned self] in dashboard.show(section: .messages) }],
-                       dismissAfter: 20)
+            // He holds it in his mouth as a little polaroid until she clicks it.
+            if let url = message.photoURL, let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                stage.dog?.showPolaroid(image)
+            } else {
+                stage.dog?.showHeart(true)
+            }
+            stage.dog?.say("Look what \(from) sent! 📸", seconds: 4)
         case .text:
+            stage.dog?.showHeart(true)
             stage.card(icon: "bubble.left.fill", tint: [.blue], title: from, message: message.text ?? "",
                        buttons: [.init(title: "Reply", prominent: true) { [unowned self] in dashboard.show(section: .messages) },
                                  .init(title: "❤️") { [unowned self] in messenger.sendPing() }],
