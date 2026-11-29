@@ -1,33 +1,217 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct BassottoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra("Bassotto", systemImage: "dog.fill") {
-            MenuContent(stage: appDelegate.stage)
+        MenuBarExtra {
+            MenuContent(app: appDelegate)
+        } label: {
+            MenuBarLabel(focus: appDelegate.focus, oneThing: appDelegate.oneThing, settings: appDelegate.settings)
         }
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let stage = StageController()
+    let settings = AppSettings()
+    let focus = FocusTimer()
+    let weather = WeatherService()
+    let stats = TypingStats()
+    let oneThing = OneThingStore()
+    let messenger = Messenger()
+    let location = LocationProvider()
+    lazy var stage = StageController(settings: settings, focus: focus)
+    lazy var companion = Companion(stage: stage, settings: settings, focus: focus, oneThing: oneThing)
+    lazy var status = StatusPopover(app: self)
+    lazy var dashboard = DashboardWindow { [unowned self] in
+        DashboardView(app: self)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        stage.openDashboard = { [unowned self] in dashboard.show() }
+        stage.weather = weather
+        stage.stats = stats
+        stage.oneThingText = { [unowned self] in oneThing.taskDone ? nil : oneThing.task }
+        stage.onBadgeClick = { [unowned self] in dashboard.show(section: .messages) }
+        stage.onBarClick = { [unowned self] anchor in status.toggle(from: anchor) }
         stage.start()
+
+        // Open at login is on by default (she can turn it off in Settings).
+        if !UserDefaults.standard.bool(forKey: "loginDefaulted") {
+            UserDefaults.standard.set(true, forKey: "loginDefaulted")
+            _ = LaunchAtLogin.set(true)
+        }
+        stats.start()
+        companion.extraMenuItems = { [unowned self] in
+            guard messenger.isPaired else { return [] }
+            let name = messenger.partnerName ?? "your person"
+            return [.init(symbol: "heart.fill", title: "Send \(name) a heart", tint: .red) { [unowned self] in
+                messenger.sendPing()
+                stage.dog?.say("Sent ❤️")
+                stage.dog?.wag(times: 3)
+            }]
+        }
+        companion.start()
+
+        messenger.onReceive = { [unowned self] message in received(message) }
+        messenger.onHello = { [unowned self] name in
+            // Just paired: share the approximate location (on by default) for the distance.
+            if settings.shareLocation { location.requestAndStart() }
+            stage.dog?.burstHearts()
+            stage.dog?.wag(times: 5)
+            stage.dog?.say(name.map { "Connected with \($0)! 🎉" } ?? "Connected! 🎉", seconds: 5)
+        }
+        messenger.start()
+
+        location.onUpdate = { [unowned self] coordinate in
+            if settings.shareLocation { messenger.shareLocation(coordinate) }
+            if weather.usesLocation || weather.cityName == nil {
+                weather.useLocation(lat: coordinate.latitude, lon: coordinate.longitude, city: location.city)
+                Task { await weather.refresh() }
+            }
+        }
+        if location.authorized || (settings.shareLocation && messenger.isPaired) { location.requestAndStart() }
+
+        if OnboardingWindow.isNeeded { showOnboarding() }
+    }
+
+    /// She's seen her messages: the dog puts down the polaroid and the heart.
+    func clearMessageBadges() {
+        messenger.markAllRead()
+        stage.dog?.showHeart(false)
+        stage.dog?.showPolaroid(nil)
+    }
+
+    /// Distance between the two of you, when both locations are known.
+    var distanceKm: Double? { location.coordinate.flatMap { messenger.distanceKm(from: $0) } }
+
+    // MARK: Messages
+
+    private func received(_ message: Message) {
+        let from = messenger.partnerName ?? "Your person"
+        stage.wakeIfAsleep()
+        stage.dog?.wag(times: 5)
+        stage.play("Woof")
+        switch message.kind {
+        case .ping:
+            stage.dog?.burstHearts()
+            stage.dog?.say("\(from) is thinking of you ❤️", seconds: 5)
+        case .photo:
+            // He holds it in his mouth as a little polaroid until she clicks it.
+            if let url = message.photoURL, let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                stage.dog?.showPolaroid(image)
+            } else {
+                stage.dog?.showHeart(true)
+            }
+            stage.dog?.say("Look what \(from) sent! 📸", seconds: 4)
+        case .voice:
+            stage.dog?.showHeart(true)
+            stage.dog?.say("A voice message from \(from)! 🎙️", seconds: 4)
+            stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: "🎙️ Voice message",
+                       buttons: [.init(title: "Play", prominent: true) { [unowned self] in
+                                     if let path = message.filePath { VoicePlayer.shared.toggle(path) }
+                                     clearMessageBadges() },
+                                 .init(title: "Reply") { [unowned self] in dashboard.show(section: .messages) }],
+                       dismissAfter: 20, evenIfQuiet: true)
+        case .file:
+            stage.dog?.showHeart(true)
+            stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: "📎 \(message.fileName ?? "A file")",
+                       buttons: [.init(title: "Show", prominent: true) { [unowned self] in
+                                     if let url = message.fileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                                     clearMessageBadges() },
+                                 .init(title: "Reply") { [unowned self] in dashboard.show(section: .messages) }],
+                       dismissAfter: 20, evenIfQuiet: true)
+        case .text:
+            stage.dog?.showHeart(true)
+            stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: message.text ?? "",
+                       buttons: [.init(title: "Reply", prominent: true) { [unowned self] in dashboard.show(section: .messages) },
+                                 .init(title: "🤍") { [unowned self] in messenger.sendPing() }],
+                       dismissAfter: 20, evenIfQuiet: true)
+        default:
+            break
+        }
+    }
+
+    // MARK: Onboarding
+
+    private var onboarding: OnboardingWindow?
+
+    func showOnboarding() {
+        let window = OnboardingWindow(callbacks: .init(
+            requestNotifications: {
+                (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+            },
+            requestCalendar: { [unowned self] in
+                let ok = await companion.enableMeetings()
+                settings.meetingHeadsUp = ok
+                return ok
+            },
+            requestLocation: { [unowned self] in
+                location.requestAndStart()
+                return true
+            },
+            setOpenAtLogin: { on in _ = LaunchAtLogin.set(on) },
+            finish: { [unowned self] name, coatIndex in
+                settings.dogName = name
+                settings.coat = Coat.allCases[min(max(coatIndex, 0), Coat.allCases.count - 1)]
+                stage.applyCoat()
+                stage.dog?.wag(times: 5)
+                stage.dog?.say(name.isEmpty ? "Hi! 🐾" : "Hi, I'm \(name)! 🐾", seconds: 5)
+                onboarding = nil
+            }))
+        onboarding = window
+        window.show()
+    }
+}
+
+/// The menu bar item: the paw, the minutes left while a session runs, and today's one thing.
+private struct MenuBarLabel: View {
+    let focus: FocusTimer
+    let oneThing: OneThingStore
+    let settings: AppSettings
+
+    var body: some View {
+        let task = settings.showOneThing && !oneThing.taskDone ? oneThing.task.map(Self.short) : nil
+        HStack(spacing: 4) {
+            Image(systemName: focus.isRunning && focus.mode == .rest ? "cup.and.saucer.fill" : "pawprint.fill")
+            if focus.isRunning {
+                let s = focus.secondsLeft
+                Text(s >= 60 ? "\((s + 59) / 60)m" : "\(s)s").monospacedDigit()
+            }
+            if let task {
+                Text(focus.isRunning ? "· \(task)" : task)
+            }
+        }
+    }
+
+    /// Keeps the menu bar tidy: at most ~28 characters.
+    static func short(_ text: String) -> String {
+        text.count <= 28 ? text : String(text.prefix(26)).trimmingCharacters(in: .whitespaces) + "…"
     }
 }
 
 private struct MenuContent: View {
-    let stage: StageController
+    let app: AppDelegate
     @State private var opensAtLogin = LaunchAtLogin.isEnabled
 
     var body: some View {
-        Button("Come here") { stage.callToCursor() }
-        Button(stage.dog.isVisible ? "Put to bed" : "Wake up") { stage.toggleVisible() }
+        Button("Open Dashboard…") { app.dashboard.show() }
+            .keyboardShortcut(",")
+        Button(app.focus.isRunning ? "Stop focus session" : "Start focus (\(app.settings.focusMinutes) min)") {
+            app.focus.toggle(minutes: app.settings.focusMinutes)
+        }
+        Button(app.companion.focusModeOn ? "End focus mode" : "Focus mode: quiet for 1 hour") {
+            app.companion.setFocusMode(minutes: app.companion.focusModeOn ? nil : 60)
+        }
+        Button("Quick thought… (⌃⌥Space)") { app.companion.showCapture() }
+        Button(app.messenger.unreadCount > 0 ? "Messages (\(app.messenger.unreadCount) new)…" : "Messages…") {
+            app.dashboard.show(section: .messages)
+        }
         Divider()
+        Button(app.stage.isVisible ? "Put to bed" : "Wake up") { app.stage.toggleVisible() }
         Toggle("Open at login", isOn: $opensAtLogin)
             .onChange(of: opensAtLogin) { _, enabled in
                 opensAtLogin = LaunchAtLogin.set(enabled)

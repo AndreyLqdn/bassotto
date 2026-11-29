@@ -1,9 +1,8 @@
 import AppKit
-import SwiftUI
 
-/// A small borderless, transparent panel that carries the dog around the screen.
-/// It floats above normal windows, follows you to every Space (including full-screen apps)
-/// and never steals focus from the app you're using.
+/// The borderless, transparent window the dog lives in. It sits just above the Dock's
+/// level, follows you to every Space, never steals focus, and is left out of screen
+/// sharing and screenshots so he never shows up in her calls or presentations.
 final class StagePanel: NSPanel {
     init(size: CGSize) {
         super.init(
@@ -15,19 +14,14 @@ final class StagePanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
-        level = .floating
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
+        sharingType = .none
     }
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-}
-
-/// Hosting view that reacts to the first click even though the panel never becomes key.
-/// Transparent pixels still let clicks through to the windows underneath.
-final class StageHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
