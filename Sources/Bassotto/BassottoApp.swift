@@ -189,7 +189,7 @@ private struct MenuBarLabel: View {
     let settings: AppSettings
 
     var body: some View {
-        let task = settings.showOneThing && !oneThing.taskDone ? oneThing.task.map(Self.short) : nil
+        let task = settings.oneThingInMenuBar && !oneThing.taskDone ? oneThing.task.map(Self.short) : nil
         HStack(spacing: 4) {
             Image(systemName: focus.isRunning && focus.mode == .rest ? "cup.and.saucer.fill" : "pawprint.fill")
             if focus.isRunning {
@@ -202,9 +202,9 @@ private struct MenuBarLabel: View {
         }
     }
 
-    /// Keeps the menu bar tidy: at most ~28 characters.
+    /// Keeps the menu bar tidy: at most ~16 characters.
     static func short(_ text: String) -> String {
-        text.count <= 28 ? text : String(text.prefix(26)).trimmingCharacters(in: .whitespaces) + "…"
+        text.count <= 16 ? text : String(text.prefix(14)).trimmingCharacters(in: .whitespaces) + "…"
     }
 }
 
@@ -213,6 +213,10 @@ private struct MenuContent: View {
     @State private var opensAtLogin = LaunchAtLogin.isEnabled
 
     var body: some View {
+        if let task = app.oneThing.task, !app.oneThing.taskDone {
+            Button("★ \(task)") { app.dashboard.show(section: .onething) }
+            Divider()
+        }
         Button("Open Dashboard…") { app.dashboard.show() }
             .keyboardShortcut(",")
         Button(app.focus.isRunning ? "Stop focus session" : "Start focus (\(app.settings.focusMinutes) min)") {

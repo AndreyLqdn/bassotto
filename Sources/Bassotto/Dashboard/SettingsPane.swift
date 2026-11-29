@@ -16,6 +16,8 @@ struct SettingsPane: View {
                 Picker("Motion", selection: $settings.motion) {
                     ForEach(MotionPreference.allCases) { Text($0.label).tag($0) }
                 }
+                Toggle("One Thing in the menu bar", isOn: $settings.oneThingInMenuBar)
+                    .help("Next to the paw. If your menu bar is full, macOS may hide the paw.")
                 Toggle("Open at login", isOn: $opensAtLogin)
                     .onChange(of: opensAtLogin) { _, on in opensAtLogin = LaunchAtLogin.set(on) }
             }
