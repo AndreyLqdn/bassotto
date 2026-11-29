@@ -30,7 +30,7 @@ final class QuickCapture: NSObject, NSWindowDelegate {
             let front = NSWorkspace.shared.frontmostApplication
             previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
             model.text = ""
-            model.mode = .thought
+            model.currentTask = store.taskDone ? nil : store.task
             model.hasTask = store.task != nil
             position(panel)
         }
@@ -93,7 +93,8 @@ final class QuickCapture: NSObject, NSWindowDelegate {
         panel.delegate = self
 
         panel.onCancel = { [weak self] in self?.hide() }
-        panel.onCommandReturn = { [weak self] in self?.submit(asTask: true) }
+        // Return sets today's one thing; ⌘Return saves a thought.
+        panel.onCommandReturn = { [weak self] in self?.submit(asTask: false) }
 
         let view = QuickCaptureView(
             model: model,
@@ -153,14 +154,9 @@ private final class QuickCapturePanel: NSPanel {
 @MainActor
 @Observable
 private final class QuickCaptureModel {
-    enum Mode: Hashable {
-        case thought
-        case task
-    }
-
     var text = ""
-    var mode: Mode = .thought
     var hasTask = false
+    var currentTask: String?
     var focusToken = 0
 }
 
@@ -173,58 +169,65 @@ private struct QuickCaptureView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Image(systemName: model.mode == .task ? "sun.max.fill" : "pawprint.fill")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: "sun.max.fill")
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(model.mode == .task ? Color.orange : Color.secondary)
-                    .contentTransition(.symbolEffect(.replace))
+                    .foregroundStyle(.orange.gradient)
                     .frame(width: 28)
 
-                TextField(placeholder, text: $model.text)
+                TextField("What's the one thing today?", text: $model.text)
                     .textFieldStyle(.plain)
                     .font(.system(size: 22, weight: .regular, design: .rounded))
                     .focused($focused)
-                    .onSubmit { onSubmit(model.mode == .task) }
+                    .onSubmit { onSubmit(true) }
             }
+            .padding(.horizontal, 22)
+            .padding(.top, 24)
+            .padding(.bottom, 20)
 
-            HStack(spacing: 10) {
-                Picker("Save as", selection: $model.mode) {
-                    Text("Thought  ↩").tag(QuickCaptureModel.Mode.thought)
-                    Text("One Thing  ⌘↩").tag(QuickCaptureModel.Mode.task)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
+            Divider().opacity(0.5)
 
-                Spacer()
-
-                if model.mode == .task, model.hasTask {
-                    Text("Replaces today's one thing")
-                        .font(.caption)
+            HStack(spacing: 16) {
+                if let task = model.currentTask {
+                    Label("Today: \(task)", systemImage: "1.circle")
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("esc to close")
-                        .font(.caption)
+                    Label("Nothing set for today yet", systemImage: "1.circle")
                         .foregroundStyle(.tertiary)
                 }
+                Spacer(minLength: 8)
+                hint(model.hasTask ? "Replace one thing" : "Set one thing", keys: "↩")
+                hint("Save as thought", keys: "⌘↩")
             }
+            .font(.system(size: 12))
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
         .frame(width: Self.width)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(.separator.opacity(0.6), lineWidth: 0.5)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onAppear { focused = true }
         .onChange(of: model.focusToken) { focused = true }
     }
 
-    private var placeholder: String {
-        model.mode == .task ? "What's the one thing today?" : "Jot a thought…"
+    /// A quiet keyboard hint: "Set one thing ↩".
+    private func hint(_ title: String, keys: String) -> some View {
+        HStack(spacing: 5) {
+            Text(title).foregroundStyle(.secondary)
+            Text(keys)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .fixedSize()
     }
 }

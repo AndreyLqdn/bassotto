@@ -44,9 +44,13 @@ final class SpriteDog: NSView {
     private let fillMask = CALayer()
     private let line = CALayer()
     private let accessory = CALayer()
-    private let heart = CALayer()
+    private let thought = CALayer()          // bubbles + hearts above his head
     private let polaroid = CALayer()
     private let polaroidPhoto = CALayer()
+    private let muzzle = CALayer()           // his mouth drawn again over the polaroid's top edge
+    private let muzzleFill = CALayer()
+    private let muzzleFillMask = CALayer()
+    private let muzzleLine = CALayer()
     private var downOnBadge = false
     private var pendingClick: DispatchWorkItem?
     private let bar = CALayer()
@@ -120,8 +124,8 @@ final class SpriteDog: NSView {
     }
 
     private func badgeHit(_ p: CGPoint) -> Bool {
-        (!heart.isHidden && heart.frame.insetBy(dx: -6, dy: -6).contains(p))
-            || (!polaroid.isHidden && polaroid.frame.insetBy(dx: -4, dy: -4).contains(p))
+        (!thought.isHidden && thought.frame.insetBy(dx: -4, dy: -4).contains(p))
+            || (!polaroid.isHidden && body.convert(polaroid.frame, to: layer).insetBy(dx: -4, dy: -4).contains(p))
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -170,7 +174,7 @@ final class SpriteDog: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let s = window?.backingScaleFactor ?? 2
-        [body, fill, fillMask, line, accessory, heart, polaroid, polaroidPhoto, bar, barFill, ringTrack, ring, barText, bubble, bubbleText].forEach { $0.contentsScale = s }
+        [body, fill, fillMask, line, accessory, thought, polaroid, polaroidPhoto, muzzle, muzzleFill, muzzleFillMask, muzzleLine, bar, barFill, ringTrack, ring, barText, bubble, bubbleText].forEach { $0.contentsScale = s }
         zzz.forEach { $0.contentsScale = s }
     }
 
@@ -183,6 +187,8 @@ final class SpriteDog: NSView {
         CATransaction.setDisableActions(true)
         line.contents = img.line
         fillMask.contents = img.fill
+        muzzleLine.contents = img.line
+        muzzleFillMask.contents = img.fill
         accessory.isHidden = accessory.contents == nil || pose == .asleep
         CATransaction.commit()
     }
@@ -203,6 +209,7 @@ final class SpriteDog: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fill.backgroundColor = color
+        muzzleFill.backgroundColor = color
         CATransaction.commit()
     }
 
@@ -357,111 +364,185 @@ final class SpriteDog: NSView {
         bar.isHidden = true
     }
 
-    // MARK: Heart and polaroid (something arrived for her)
+    // MARK: Hearts and polaroid (something arrived for her)
+
+    private static let heartPink = CGColor(srgbRed: 1.0, green: 0.50, blue: 0.62, alpha: 1)
+
+    /// A plump heart in the same line-art style as the dog, centred on (0, 0), `size` wide.
+    private static func heartPath(_ size: CGFloat) -> CGPath {
+        let s = size
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 0, y: -0.40 * s))
+        p.addCurve(to: CGPoint(x: -0.50 * s, y: 0.10 * s), control1: CGPoint(x: -0.16 * s, y: -0.27 * s), control2: CGPoint(x: -0.50 * s, y: -0.12 * s))
+        p.addCurve(to: CGPoint(x: 0, y: 0.26 * s), control1: CGPoint(x: -0.50 * s, y: 0.42 * s), control2: CGPoint(x: -0.08 * s, y: 0.44 * s))
+        p.addCurve(to: CGPoint(x: 0.50 * s, y: 0.10 * s), control1: CGPoint(x: 0.08 * s, y: 0.44 * s), control2: CGPoint(x: 0.50 * s, y: 0.42 * s))
+        p.addCurve(to: CGPoint(x: 0, y: -0.40 * s), control1: CGPoint(x: 0.50 * s, y: -0.12 * s), control2: CGPoint(x: 0.16 * s, y: -0.27 * s))
+        p.closeSubpath()
+        return p
+    }
+
+    /// One heart: pink fill, charcoal outline, a little shine.
+    private static func heartLayer(_ size: CGFloat) -> CAShapeLayer {
+        let h = CAShapeLayer()
+        h.bounds = CGRect(x: -size / 2, y: -size / 2, width: size, height: size)
+        h.path = heartPath(size)
+        h.fillColor = heartPink
+        h.strokeColor = ink
+        h.lineWidth = max(1.3, size * 0.09)
+        h.lineJoin = .round
+        let shine = CAShapeLayer()
+        shine.path = CGPath(ellipseIn: CGRect(x: -0.30 * size, y: 0.02 * size, width: 0.16 * size, height: 0.11 * size), transform: nil)
+        shine.fillColor = CGColor(gray: 1, alpha: 0.85)
+        shine.setAffineTransform(CGAffineTransform(rotationAngle: 0.5))
+        h.addSublayer(shine)
+        return h
+    }
+
+    private static func bubbleLayer(_ d: CGFloat) -> CAShapeLayer {
+        let b = CAShapeLayer()
+        b.bounds = CGRect(x: 0, y: 0, width: d, height: d)
+        b.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: d, height: d).insetBy(dx: 0.7, dy: 0.7), transform: nil)
+        b.fillColor = CGColor(gray: 1, alpha: 0.95)
+        b.strokeColor = ink
+        b.lineWidth = 1.3
+        return b
+    }
 
     private func buildBadges() {
-        let d: CGFloat = 22
-        heart.bounds = CGRect(x: 0, y: 0, width: d, height: d)
-        heart.contents = Self.symbol("heart.fill", size: d, color: NSColor(srgbRed: 1, green: 0.36, blue: 0.5, alpha: 1))
-        heart.contentsGravity = .resizeAspect
-        heart.shadowColor = CGColor(gray: 0, alpha: 1)
-        heart.shadowOpacity = 0.18
-        heart.shadowRadius = 2
-        heart.shadowOffset = CGSize(width: 0, height: -1)
-        heart.isHidden = true
-        layer?.addSublayer(heart)
+        // The thought: two little bubbles rising from his head to a big and a small heart,
+        // above him and a bit to the right.
+        let k = min(scale, 1.4)
+        thought.bounds = CGRect(x: 0, y: 0, width: 56 * k, height: 46 * k)
+        thought.anchorPoint = CGPoint(x: 0, y: 0)
+        let parts: [(CALayer, CGPoint)] = [
+            (Self.bubbleLayer(4.5 * k), CGPoint(x: 4 * k, y: 2 * k)),
+            (Self.bubbleLayer(7 * k), CGPoint(x: 11 * k, y: 9 * k)),
+            (Self.heartLayer(22 * k), CGPoint(x: 31 * k, y: 26 * k)),
+            (Self.heartLayer(13 * k), CGPoint(x: 49 * k, y: 38 * k)),
+        ]
+        for (layer, point) in parts {
+            layer.position = point
+            thought.addSublayer(layer)
+        }
+        thought.isHidden = true
+        layer?.addSublayer(thought)
 
-        let k = min(scale, 1.4), w: CGFloat = 30 * k, h: CGFloat = 36 * k, m: CGFloat = 2.5 * k
+        // The polaroid hangs from his mouth: it lives inside the body so it moves with him,
+        // and a copy of his muzzle is drawn over its top edge, so he's biting it.
+        let w: CGFloat = 30 * k, h: CGFloat = 36 * k, m: CGFloat = 2.5 * k
         polaroid.bounds = CGRect(x: 0, y: 0, width: w, height: h)
-        polaroid.anchorPoint = CGPoint(x: 0.5, y: 1)          // hangs from his mouth
+        polaroid.anchorPoint = CGPoint(x: 0.82, y: 0.94)     // the corner in his mouth
         polaroid.backgroundColor = CGColor(gray: 1, alpha: 1)
         polaroid.cornerRadius = 1.5
         polaroid.borderColor = CGColor(gray: 0, alpha: 0.12)
         polaroid.borderWidth = 0.5
         polaroid.shadowColor = CGColor(gray: 0, alpha: 1)
-        polaroid.shadowOpacity = 0.25
-        polaroid.shadowRadius = 3
+        polaroid.shadowOpacity = 0.22
+        polaroid.shadowRadius = 2.5
         polaroid.shadowOffset = CGSize(width: 0, height: -1.5)
-        polaroidPhoto.frame = CGRect(x: m, y: h - m - (w - 2 * m), width: w - 2 * m, height: w - 2 * m)
+        polaroidPhoto.frame = CGRect(x: m, y: h - m - (w - 2 * m) - 3 * k, width: w - 2 * m, height: w - 2 * m)
         polaroidPhoto.contentsGravity = .resizeAspectFill
         polaroidPhoto.masksToBounds = true
         polaroidPhoto.backgroundColor = CGColor(gray: 0.9, alpha: 1)
         polaroid.addSublayer(polaroidPhoto)
         polaroid.isHidden = true
-        layer?.addSublayer(polaroid)
+        body.addSublayer(polaroid)
+
+        for l in [muzzle, muzzleFill, muzzleFillMask, muzzleLine] { l.frame = CGRect(origin: .zero, size: size) }
+        muzzleFillMask.contentsGravity = .resizeAspect
+        muzzleLine.contentsGravity = .resizeAspect
+        muzzleFill.mask = muzzleFillMask
+        muzzle.addSublayer(muzzleFill)
+        muzzle.addSublayer(muzzleLine)
+        let mouth = CAShapeLayer()
+        mouth.path = CGPath(ellipseIn: CGRect(x: size.width * Self.mouth.x - size.width * 0.05,
+                                              y: size.height * Self.mouth.y - size.height * 0.05,
+                                              width: size.width * 0.10, height: size.height * 0.13), transform: nil)
+        muzzle.mask = mouth
+        muzzle.isHidden = true
+        body.addSublayer(muzzle)
     }
 
-    private static func symbol(_ name: String, size: CGFloat, color: NSColor) -> CGImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .bold)
-            .applying(.init(paletteColors: [color]))
-        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return nil }
-        let out = NSImage(size: CGSize(width: size * 2, height: size * 2), flipped: false) { rect in
-            img.draw(in: rect.insetBy(dx: size * 0.1, dy: size * 0.1)); return true
-        }
-        return out.cgImage(forProposedRect: nil, context: nil, hints: nil)
-    }
+    /// Where his mouth is, as a fraction of the drawing (from the bottom-left).
+    private static let mouth = CGPoint(x: 0.225, y: 0.40)
 
-    /// A pulsing heart by his head: there's a message waiting. Click it to open the chat.
+    /// Hearts in a little thought above him: there's a message waiting. Click to open the chat.
     func showHeart(_ on: Bool) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        heart.position = CGPoint(x: body.frame.minX + size.width * 0.37, y: body.frame.maxY - size.height * 0.2)
-        heart.isHidden = !on
+        thought.position = CGPoint(x: body.frame.minX + size.width * 0.30, y: body.frame.maxY - size.height * 0.22)
+        thought.isHidden = !on
         CATransaction.commit()
-        heart.removeAllAnimations()
+        thought.removeAllAnimations()
+        thought.sublayers?.forEach { $0.removeAllAnimations() }
         guard on else { return }
-        let pop = CASpringAnimation(keyPath: "transform.scale")
-        pop.fromValue = 0.2; pop.toValue = 1
-        pop.damping = 9; pop.duration = pop.settlingDuration
-        heart.add(pop, forKey: "pop")
-        guard !reduceMotion else { return }
-        let pulse = CABasicAnimation(keyPath: "transform.scale")
-        pulse.fromValue = 1; pulse.toValue = 1.2
-        pulse.duration = 0.55; pulse.autoreverses = true; pulse.repeatCount = .infinity
-        pulse.beginTime = CACurrentMediaTime() + 0.5
-        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        heart.add(pulse, forKey: "pulse")
+        let appear = CABasicAnimation(keyPath: "opacity")
+        appear.fromValue = 0; appear.toValue = 1; appear.duration = 0.3
+        thought.add(appear, forKey: "appear")
+        guard let parts = thought.sublayers else { return }
+        for (i, part) in parts.enumerated() {
+            let pop = CASpringAnimation(keyPath: "transform.scale")
+            pop.fromValue = 0.1; pop.toValue = 1
+            pop.damping = 8
+            pop.beginTime = CACurrentMediaTime() + Double(i) * 0.12
+            pop.duration = pop.settlingDuration
+            pop.fillMode = .backwards
+            part.add(pop, forKey: "pop")
+            guard !reduceMotion, i >= 2 else { continue }
+            // The hearts beat and bob, each at its own pace.
+            let beat = CAKeyframeAnimation(keyPath: "transform.scale")
+            beat.values = [1, 1.16, 1, 1.08, 1]
+            beat.keyTimes = [0, 0.15, 0.3, 0.45, 1]
+            beat.duration = i == 2 ? 1.3 : 1.05
+            beat.repeatCount = .infinity
+            beat.beginTime = CACurrentMediaTime() + 0.6 + Double(i) * 0.35
+            part.add(beat, forKey: "beat")
+            let bob = CABasicAnimation(keyPath: "position.y")
+            bob.fromValue = part.position.y - 1.5; bob.toValue = part.position.y + 2
+            bob.duration = i == 2 ? 1.9 : 1.5
+            bob.autoreverses = true; bob.repeatCount = .infinity
+            bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            part.add(bob, forKey: "bob")
+        }
     }
 
     /// A few little hearts float up from his head (a "thinking of you").
     func burstHearts() {
         guard !reduceMotion else { return }
-        let origin = CGPoint(x: body.frame.minX + size.width * 0.3, y: body.frame.maxY - 6)
-        let image = Self.symbol("heart.fill", size: 14, color: NSColor(srgbRed: 1, green: 0.42, blue: 0.55, alpha: 1))
-        for i in 0..<5 {
-            let h = CALayer()
-            h.contents = image
-            h.bounds = CGRect(x: 0, y: 0, width: 13, height: 13)
+        let origin = CGPoint(x: body.frame.minX + size.width * 0.32, y: body.frame.maxY - size.height * 0.2)
+        let sizes: [CGFloat] = [15, 10, 13, 8, 11]
+        for (i, d) in sizes.enumerated() {
+            let h = Self.heartLayer(d)
             h.position = origin
             h.opacity = 0
             layer?.addSublayer(h)
-            let dx = CGFloat.random(in: -26...26)
             let rise = CABasicAnimation(keyPath: "position")
             rise.fromValue = NSValue(point: origin)
-            rise.toValue = NSValue(point: CGPoint(x: origin.x + dx, y: origin.y + CGFloat.random(in: 34...52)))
+            rise.toValue = NSValue(point: CGPoint(x: origin.x + CGFloat.random(in: -10...40), y: origin.y + CGFloat.random(in: 36...60)))
             let fade = CAKeyframeAnimation(keyPath: "opacity")
-            fade.values = [0, 1, 1, 0]; fade.keyTimes = [0, 0.15, 0.6, 1]
+            fade.values = [0, 1, 1, 0]; fade.keyTimes = [0, 0.15, 0.65, 1]
             let grow = CABasicAnimation(keyPath: "transform.scale")
-            grow.fromValue = 0.5; grow.toValue = 1.15
+            grow.fromValue = 0.4; grow.toValue = 1.1
             let g = CAAnimationGroup()
             g.animations = [rise, fade, grow]
-            g.duration = 1.6
-            g.beginTime = CACurrentMediaTime() + Double(i) * 0.14
+            g.duration = 1.8
+            g.beginTime = CACurrentMediaTime() + Double(i) * 0.16
             g.timingFunction = CAMediaTimingFunction(name: .easeOut)
             g.fillMode = .backwards
             h.add(g, forKey: "float")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6 + Double(i) * 0.14) { h.removeFromSuperlayer() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2 + Double(i) * 0.16) { h.removeFromSuperlayer() }
         }
     }
 
-    /// He holds the photo she was sent in his mouth, as a little polaroid. nil puts it down.
+    /// He holds the photo she was sent in his mouth, like a dog carries a toy. nil puts it down.
     func showPolaroid(_ photo: CGImage?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        polaroid.position = CGPoint(x: body.frame.minX + size.width * 0.24, y: body.frame.minY + size.height * 0.43)
+        polaroid.position = CGPoint(x: size.width * (Self.mouth.x + 0.01), y: size.height * (Self.mouth.y + 0.01))
         polaroidPhoto.contents = photo
         polaroid.isHidden = photo == nil
-        polaroid.transform = CATransform3DMakeRotation(-0.12, 0, 0, 1)
+        muzzle.isHidden = photo == nil
+        polaroid.transform = CATransform3DMakeRotation(0.32, 0, 0, 1)
         CATransaction.commit()
         polaroid.removeAllAnimations()
         guard photo != nil else { return }
@@ -471,8 +552,8 @@ final class SpriteDog: NSView {
         polaroid.add(drop, forKey: "drop")
         guard !reduceMotion else { return }
         let swing = CABasicAnimation(keyPath: "transform.rotation.z")
-        swing.fromValue = -0.16; swing.toValue = -0.06
-        swing.duration = 1.4; swing.autoreverses = true; swing.repeatCount = .infinity
+        swing.fromValue = 0.26; swing.toValue = 0.38
+        swing.duration = 1.5; swing.autoreverses = true; swing.repeatCount = .infinity
         swing.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         polaroid.add(swing, forKey: "swing")
     }
