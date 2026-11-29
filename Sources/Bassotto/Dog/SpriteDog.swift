@@ -24,6 +24,9 @@ final class SpriteDog: NSView {
     let scale: CGFloat
     var size: CGSize { CGSize(width: Self.baseSize.width * scale, height: Self.baseSize.height * scale) }
     var barArea: CGFloat { Self.barHeight + 8 }
+    /// The drawings keep ~10.5% empty space under the paws (room for the bandana), so the pill
+    /// is raised into it to sit just under his paws.
+    var pillY: CGFloat { max(2, barArea + size.height * 0.105 - Self.barHeight - 3).rounded() }
 
     /// A click without dragging (fired after the double-click interval, so it never doubles up).
     var onClick: () -> Void = {}
@@ -298,7 +301,7 @@ final class SpriteDog: NSView {
     private func buildFocusBar(width: CGFloat, canvasWidth: CGFloat) {
         let h = Self.barHeight
         Self.makeGlass(barGlass, host: barHost, content: bar, radius: h / 2)
-        barGlass.frame = CGRect(x: (canvasWidth - width) / 2, y: 3, width: width, height: h)
+        barGlass.frame = CGRect(x: (canvasWidth - width) / 2, y: pillY, width: width, height: h)
         barHost.frame = barGlass.bounds
         bar.frame = barHost.bounds
         bar.masksToBounds = true
@@ -346,7 +349,7 @@ final class SpriteDog: NSView {
         let width = min(max(showRing ? 120 : 60, lead + textWidth + 14), canvasWidth - 8)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        barGlass.frame = CGRect(x: ((canvasWidth - width) / 2).rounded(), y: 3, width: width, height: h)
+        barGlass.frame = CGRect(x: ((canvasWidth - width) / 2).rounded(), y: pillY, width: width, height: h)
         barHost.frame = barGlass.bounds
         bar.frame = barHost.bounds
         barText.frame = CGRect(x: lead, y: (h - 15) / 2, width: width - lead - 10, height: 15)
