@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let stats = TypingStats()
     let oneThing = OneThingStore()
     let messenger = Messenger()
+    let personal = PersonalStore()
+    let updater = Updater()
     let location = LocationProvider()
     lazy var stage = StageController(settings: settings, focus: focus)
     lazy var companion = Companion(stage: stage, settings: settings, focus: focus, oneThing: oneThing)
@@ -56,9 +58,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         companion.start()
 
+        // Updates: a quiet banner when a new version is out; one click installs it.
+        updater.onAvailable = { [unowned self] release in
+            stage.card(icon: "arrow.down.circle.fill", tint: [.blue], title: "A new Bassotto is here",
+                       message: "Version \(release.version) is ready. It takes a few seconds.",
+                       buttons: [.init(title: "Update", prominent: true) { [unowned self] in Task { await updater.install() } },
+                                 .init(title: "Later") {}],
+                       dismissAfter: 30)
+        }
+        updater.start()
+
         messenger.onReceive = { [unowned self] message in received(message) }
+        personal.send = { [unowned self] data in try messenger.sendPersonal(data) }
+        messenger.onPersonal = { [unowned self] json in personal.received(json) }
         messenger.onHello = { [unowned self] name in
-            // Just paired: share the approximate location (on by default) for the distance.
+            // Just paired: send what you wrote for them, and share the approximate location.
+            personal.resend()
             if settings.shareLocation { location.requestAndStart() }
             stage.dog?.burstHearts()
             stage.dog?.wag(times: 5)

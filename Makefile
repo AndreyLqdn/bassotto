@@ -1,4 +1,4 @@
-.PHONY: build run clean icon dmg
+.PHONY: build run clean icon dmg release
 
 # Build Bassotto.app into build/ (Command Line Tools only, no Xcode).
 build:
@@ -12,6 +12,12 @@ run:
 dmg:
 	./scripts/bundle.sh
 	./scripts/make-dmg.sh
+
+# Publish a new version on GitHub (public build, no personal content); the app updates itself.
+#   make release VERSION=0.3.0
+release:
+	@test -n "$(VERSION)" || (echo "Usage: make release VERSION=0.3.0" && exit 1)
+	./scripts/release.sh $(VERSION)
 
 # Regenerate Support/App/AppIcon.icns from Support/App/AppIcon-source.png.
 icon:

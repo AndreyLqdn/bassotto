@@ -112,6 +112,27 @@ struct SettingsPane: View {
                 LabeledContent("Start or stop focus", value: "Double-click him")
             }
 
+            Section("Updates") {
+                let updater = app.updater
+                LabeledContent("Version", value: updater.currentVersion)
+                if let release = updater.available {
+                    LabeledContent("Available", value: release.version)
+                    if let progress = updater.progress {
+                        ProgressView(value: progress)
+                    }
+                    Button(updater.isInstalling ? "Updating…" : "Update and relaunch") {
+                        Task { await updater.install() }
+                    }
+                    .disabled(updater.isInstalling)
+                } else {
+                    Button(updater.isChecking ? "Checking…" : "Check for updates") { Task { await updater.check() } }
+                        .disabled(updater.isChecking)
+                }
+                if let error = updater.lastError {
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
             Section {
                 Button("Show the welcome again") { app.showOnboarding() }
             }

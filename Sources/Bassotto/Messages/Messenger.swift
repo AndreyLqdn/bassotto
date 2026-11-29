@@ -16,6 +16,9 @@ struct Message: Codable, Identifiable, Sendable, Equatable {
         case file
         /// A voice message (AAC, up to 2 minutes).
         case voice
+        /// What you wrote for your person (their name, dates, notes), as encrypted JSON.
+        /// Applied on their Mac, never shown in the chat.
+        case personal
         /// "Got it": the other Mac received a message (by id).
         case ack
         /// "Please send that photo again": it expired on the relay before this Mac could fetch it.
@@ -124,6 +127,8 @@ final class Messenger {
     /// Something of mine waiting for the other Mac to confirm it.
     struct Outgoing: Codable, Sendable {
         var envelope: Envelope
+        /// For attachments that aren't chat messages (personal content): where the data is kept.
+        var path: String?
         /// Last time it reached the relay (nil = never, e.g. offline).
         var publishedAt: Date?
         var attempts = 0
@@ -151,6 +156,12 @@ final class Messenger {
     @ObservationIgnored var onReceive: (Message) -> Void = { _ in }
     /// Called when the other Mac says hello after pairing (with their name, if known).
     @ObservationIgnored var onHello: (String?) -> Void = { _ in }
+    /// Called with the decrypted JSON your person wrote for you.
+    @ObservationIgnored var onPersonal: (Data) -> Void = { _ in }
+    /// When your personal content was last confirmed by the other Mac.
+    private(set) var personalDeliveredAt: Date?
+    /// Personal content is waiting to be delivered.
+    var personalPending: Bool { outbox.contains { $0.envelope.kind == .personal } }
 
     /// Whether a pairing exists.
     var isPaired: Bool { pairing != nil }
@@ -356,6 +367,18 @@ final class Messenger {
         enqueue(envelope)
     }
 
+    /// Sends what you wrote for your person (encrypted JSON). Replaces any earlier unsent version.
+    func sendPersonal(_ json: Data) throws {
+        guard pairing != nil else { throw SendError.notPaired }
+        guard json.count <= Self.maxPhotoBytes else { throw SendError.fileTooLarge }
+        let envelope = try makeEnvelope(kind: .personal)
+        let kept = try keep(json, id: envelope.id, name: "personal.json")
+        outbox.removeAll { $0.envelope.kind == .personal }
+        outbox.append(Outgoing(envelope: envelope, path: kept))
+        save()
+        Task { await flushOutbox() }
+    }
+
     /// Sends a "thinking of you" heart.
     func sendPing() {
         guard let envelope = try? makeEnvelope(kind: .ping) else { lastError = SendError.notPaired.errorDescription; return }
@@ -439,12 +462,12 @@ final class Messenger {
             save()
         }
         for out in outbox {
-            let retry = [.photo, .file, .voice].contains(out.envelope.kind) ? Self.photoRetry : Self.messageRetry
+            let retry = [.photo, .file, .voice, .personal].contains(out.envelope.kind) ? Self.photoRetry : Self.messageRetry
             guard out.publishedAt.map({ now.timeIntervalSince($0) >= retry }) ?? true else { continue }
             do {
-                if [.photo, .file, .voice].contains(out.envelope.kind) {
+                if [.photo, .file, .voice, .personal].contains(out.envelope.kind) {
                     let mine = messages.first(where: { $0.id == out.envelope.id })
-                    guard let path = mine?.photoPath ?? mine?.filePath,
+                    guard let path = out.path ?? mine?.photoPath ?? mine?.filePath,
                           let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
                         outbox.removeAll { $0.envelope.id == out.envelope.id }
                         continue
@@ -617,6 +640,7 @@ final class Messenger {
             if let target = envelope.target { updateMessage(target) { $0.reaction = envelope.text } }
         case .ack:
             guard let target = envelope.target else { return }
+            if outbox.contains(where: { $0.envelope.id == target && $0.envelope.kind == .personal }) { personalDeliveredAt = sent }
             outbox.removeAll { $0.envelope.id == target }
             updateMessage(target) { $0.pending = false; if $0.deliveredAt == nil { $0.deliveredAt = sent } }
         case .resend:
@@ -639,6 +663,16 @@ final class Messenger {
                 onReceive(message)
             }
             control(.ack, target: envelope.id)        // also for duplicates, so the sender stops
+        case .personal:
+            if let link = event.attachment.flatMap({ URL(string: $0.url) }),
+               let (data, response) = try? await session.data(from: link),
+               (try? Self.check(response)) != nil,
+               let json = try? pairing.open(data) {
+                onPersonal(json)
+                control(.ack, target: envelope.id)
+            } else {
+                control(.resend, target: envelope.id)
+            }
         case .photo, .file, .voice:
             if let existing = messages.first(where: { $0.id == envelope.id }), existing.hasContent {
                 control(.ack, target: envelope.id)
@@ -763,6 +797,7 @@ final class Messenger {
         var lastLocationSentAt: Date?
         var outbox: [Outgoing]?
         var saidHelloTo: String?
+        var personalDeliveredAt: Date?
     }
 
     private func updateMessage(_ id: String, _ change: (inout Message) -> Void) {
@@ -789,12 +824,14 @@ final class Messenger {
         lastLocationSentAt = stored.lastLocationSentAt
         outbox = stored.outbox ?? []
         saidHelloTo = stored.saidHelloTo
+        personalDeliveredAt = stored.personalDeliveredAt
     }
 
     private func save() {
         let stored = Stored(messages: messages, lastEventID: lastEventID, partnerName: partnerName,
                             partnerLastSeen: partnerLastSeen, partnerLocation: partnerSharedLocation,
-                            lastLocationSentAt: lastLocationSentAt, outbox: outbox, saidHelloTo: saidHelloTo)
+                            lastLocationSentAt: lastLocationSentAt, outbox: outbox, saidHelloTo: saidHelloTo,
+                            personalDeliveredAt: personalDeliveredAt)
         do {
             try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(stored).write(to: storeURL, options: .atomic)
