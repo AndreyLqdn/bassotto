@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stage.dog?.say("Look what \(from) sent! 📸", seconds: 4)
         case .text:
             stage.dog?.showHeart(true)
-            stage.card(icon: "bubble.left.fill", tint: [.blue], title: from, message: message.text ?? "",
+            stage.card(icon: HUD.dogIcon, tint: [.pink], title: from, message: message.text ?? "",
                        buttons: [.init(title: "Reply", prominent: true) { [unowned self] in dashboard.show(section: .messages) },
                                  .init(title: "❤️") { [unowned self] in messenger.sendPing() }],
                        dismissAfter: 20)

@@ -14,6 +14,9 @@ final class HUD {
         let action: () -> Void
     }
 
+    /// Pass as `icon` to show the dog (the app icon) instead of a symbol.
+    static let dogIcon = "bassotto.dog"
+
     /// Called whenever she presses a button on a card (used to silence the alarm).
     var onAnyButton: () -> Void = {}
     private var panel: NSPanel?
@@ -116,11 +119,19 @@ private struct HUDBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 11) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                if icon == HUD.dogIcon {
+                    // The dog himself (the app icon), for things from your person.
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 34, height: 34)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 13, weight: .semibold)).monospacedDigit()
                     Text(message).font(.system(size: 13)).foregroundStyle(.secondary)
