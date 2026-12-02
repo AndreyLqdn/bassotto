@@ -75,7 +75,7 @@ final class Companion {
             self?.capture.toggle()
         }
 
-        every(5) { $0.checkCamera() }
+        every(15) { $0.checkCamera() }
         every(30) { $0.syncCare() }
         every(60) { $0.checkBedtime() }
         every(300) { $0.checkOneThing() }

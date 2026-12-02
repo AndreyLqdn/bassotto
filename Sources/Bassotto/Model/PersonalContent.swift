@@ -99,7 +99,22 @@ struct PersonalContent: Codable, Equatable {
 final class PersonalStore {
     /// What you write for your person (edited in the dashboard; saved as you go).
     var forPartner: PersonalContent {
-        didSet { Self.write(forPartner, to: draftURL) }
+        didSet {
+            Self.write(forPartner, to: draftURL)
+            scheduleSend()
+        }
+    }
+
+    @ObservationIgnored private var pendingSend: Task<Void, Never>?
+
+    /// Sends a couple of seconds after the last change (so typing a name doesn't send 10 times).
+    private func scheduleSend() {
+        pendingSend?.cancel()
+        pendingSend = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, self.hasChanges else { return }
+            try? self.saveAndSend()      // not paired yet: stays as a draft, sent after pairing
+        }
     }
     /// What your person wrote for you (received, encrypted, from their Mac).
     private(set) var fromPartner: PersonalContent?
@@ -140,6 +155,7 @@ final class PersonalStore {
 
     /// Sends what you last sent again (e.g. right after pairing).
     func resend() {
+        if hasChanges { try? saveAndSend(); return }       // a draft written before pairing
         guard let content = lastSent, !content.isEmpty, let data = try? JSONEncoder().encode(content) else { return }
         try? send(data)
     }

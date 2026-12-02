@@ -144,16 +144,26 @@ struct OnboardingGiftReveal: View {
 
     private var box: some View {
         OnboardingGiftBox(lidOff: lidOff, reduceMotion: reduceMotion)
-            .phaseAnimator(wigglePhases) { content, angle in
+            // One short shake per trigger (every 3 s), not a never-ending animation:
+            // a continuous one kept the CPU busy for as long as the welcome was open.
+            .phaseAnimator(wigglePhases, trigger: wiggles) { content, angle in
                 content.rotationEffect(.degrees(angle), anchor: .bottom)
-            } animation: { angle in
-                angle == 0 ? .easeInOut(duration: 0.7) : .easeInOut(duration: 0.09)
+            } animation: { _ in
+                .easeInOut(duration: 0.09)
+            }
+            .task {
+                while !opened && !reduceMotion {
+                    try? await Task.sleep(for: .seconds(3))
+                    if !opened { wiggles += 1 }
+                }
             }
     }
 
-    /// A little shake every couple of seconds, until it's opened (and never with Reduce Motion).
+    @State private var wiggles = 0
+
+    /// A little shake, until it's opened (and never with Reduce Motion).
     private var wigglePhases: [Double] {
-        opened || reduceMotion ? [0] : [0, -4, 4, -3, 3, -1.5, 0, 0]
+        opened || reduceMotion ? [0] : [0, -4, 4, -3, 3, -1.5, 0]
     }
 
     private func reveal() {

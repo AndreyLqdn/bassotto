@@ -74,10 +74,16 @@ final class StageController: NSObject {
         lastKeyCount = Self.keyCount()
         NotificationCenter.default.addObserver(self, selector: #selector(place),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        every(1.0 / 12) { $0.followTyping() }
+        // Typing paws: the keyboard is checked 12×/s only while she's typing, once a second
+        // otherwise (a constant 12 Hz timer kept waking the Mac: macOS calls that "significant energy").
+        setTypingRate(fast: false)
         every(1) { $0.updateFocusText() }
-        every(2) { $0.checkIdle() }
-        every(2) { $0.hideDuringFullScreen() }
+        every(5) { $0.checkIdle() }
+        // Full-screen apps: check when she switches app or Space, not on a timer.
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(self, selector: #selector(frontChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        ws.addObserver(self, selector: #selector(frontChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        every(30) { $0.hideDuringFullScreen() }
         every(3.5) { $0.maybeBlink() }
         every(9) { $0.maybeWag() }
         every(30) { $0.place() }          // the Dock grows/shrinks as apps open and quit
@@ -315,9 +321,32 @@ final class StageController: NSObject {
             lastTypedAt = Date()
             dog.show(nextPawIsLeft ? .typeLeft : .typeRight)
             nextPawIsLeft.toggle()
+            if !typingFast { setTypingRate(fast: true) }
         } else if dog.pose == .typeLeft || dog.pose == .typeRight, Date().timeIntervalSince(lastTypedAt) > 0.25 {
             dog.show(dog.restPose)
+        } else if typingFast, Date().timeIntervalSince(lastTypedAt) > 3 {
+            setTypingRate(fast: false)
         }
+    }
+
+    @ObservationIgnored private var typingTimer: Timer?
+    @ObservationIgnored private var typingFast = false
+
+    /// 12 checks a second while she types, 1 a second when she doesn't.
+    private func setTypingRate(fast: Bool) {
+        typingFast = fast
+        typingTimer?.invalidate()
+        let interval = fast ? 1.0 / 12 : 1.0
+        let t = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followTyping() }
+        }
+        t.tolerance = fast ? 0.02 : 0.3
+        typingTimer = t
+    }
+
+    @objc private func frontChanged() {
+        // Give the app a moment to finish entering or leaving full screen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.hideDuringFullScreen() }
     }
 
     /// The pill under him: the timer (and her one thing) while a session runs, otherwise
