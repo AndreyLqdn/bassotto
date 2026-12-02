@@ -64,6 +64,7 @@ final class StageController: NSObject {
         panel.orderFrontRegardless()
 
         hud.onAnyButton = { [weak self] in self?.chime.stop() }
+        SystemNotifications.shared.onAnyAction = { [weak self] in self?.chime.stop() }
         focus.onStart = { [weak self] mode, total, remaining in self?.sessionStarted(mode, total: total, remaining: remaining) }
         focus.onEnd = { [weak self] mode, finished, continuing in self?.roundEnded(mode, finished: finished, continuing: continuing) }
         focus.onSessionEnd = { [weak self] rounds, finished in self?.sessionOver(rounds: rounds, finished: finished) }

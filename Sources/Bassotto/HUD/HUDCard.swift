@@ -35,6 +35,14 @@ final class HUD {
 
     func show(icon: String, tint: [Color], title: String, message: String,
               buttons: [Button], dismissAfter seconds: TimeInterval = 8) {
+        // Real macOS notifications whenever she has allowed them; this custom banner is
+        // only the fallback when notifications are turned off for Bassotto.
+        let system = SystemNotifications.shared
+        if system.allowed {
+            system.post(title: title, message: message, buttons: buttons,
+                        keep: icon == HUD.pawsIcon, linger: max(seconds, 8) + 60)
+            return
+        }
         hideTask?.cancel()
         dismissAfter = seconds
         hovering = false
@@ -72,6 +80,7 @@ final class HUD {
     }
 
     func hide() {
+        if SystemNotifications.shared.allowed { SystemNotifications.shared.removeLatest() }
         hideTask?.cancel()
         guard let panel, panel.isVisible else { return }
         let out = panel.frame.offsetBy(dx: panel.frame.width * 0.4, dy: 0)

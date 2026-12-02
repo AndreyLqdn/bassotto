@@ -190,13 +190,9 @@ final class FocusTimer {
         saveToday()
     }
 
-    private func notify(_ title: String, _ body: String) {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-    }
+    /// The stage announces every round with a system notification (with actions), so the
+    /// timer doesn't post its own: that would show each one twice.
+    private func notify(_ title: String, _ body: String) {}
 
     private func requestNotificationPermissionOnce() {
         guard !askedPermission else { return }
