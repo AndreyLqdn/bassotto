@@ -440,6 +440,17 @@ final class Messenger {
     }
 
     /// Sets your profile photo (resized to 256 px) and sends it to your person.
+    /// Sets your profile photo from a ready JPEG (already cropped) and sends it.
+    func setAvatar(jpeg: Data) throws {
+        let path = keptURL.appendingPathComponent("avatar-me.jpg")
+        try FileManager.default.createDirectory(at: keptURL, withIntermediateDirectories: true)
+        try jpeg.write(to: path, options: .atomic)
+        myAvatarPath = nil            // nudge views to reload the image
+        myAvatarPath = path.path
+        save()
+        sendAvatar()
+    }
+
     func setAvatar(from url: URL) throws {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [

@@ -174,6 +174,7 @@ private struct ChatView: View {
     @State private var confirmUnpair = false
     @State private var showCode = false
     @State private var showSettings = false
+    @State private var cropImage: NSImage?
     @State private var recorder = VoiceRecorder()
     @State private var pasteMonitor: Any?
 
@@ -213,6 +214,14 @@ private struct ChatView: View {
             if recorder.isRecording { recorder.cancel() }
         }
         .onChange(of: messenger.messages.count) { messenger.markAllRead() }
+        .sheet(isPresented: Binding(get: { cropImage != nil }, set: { if !$0 { cropImage = nil } })) {
+            if let cropImage {
+                AvatarCropper(image: cropImage, onSave: { jpeg in
+                    do { try messenger.setAvatar(jpeg: jpeg) } catch { sendError = error.localizedDescription }
+                    self.cropImage = nil
+                }, onCancel: { self.cropImage = nil })
+            }
+        }
         .confirmationDialog("Unpair this Mac?", isPresented: $confirmUnpair) {
             Button("Unpair", role: .destructive) { messenger.unpair() }
         } message: {
@@ -582,12 +591,14 @@ private struct ChatView: View {
         }
     }
 
+    /// Pick a photo, then move and zoom it in the circle before saving.
     private func chooseAvatar() {
+        showSettings = false
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.message = "Choose your photo"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try messenger.setAvatar(from: url) } catch { sendError = error.localizedDescription }
+        guard panel.runModal() == .OK, let url = panel.url, let image = NSImage(contentsOf: url) else { return }
+        cropImage = image
     }
 
     private func composerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {

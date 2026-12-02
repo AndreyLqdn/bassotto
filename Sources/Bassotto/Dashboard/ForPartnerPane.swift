@@ -26,7 +26,7 @@ struct ForPartnerPane: View {
                 DatePicker("Their birthday", selection: Binding(
                     get: { Self.birthdayDate(store.forPartner.birthday) },
                     set: { store.forPartner.birthday = Self.birthdayKey($0) }),
-                    displayedComponents: .date)
+                    in: ...Date.now, displayedComponents: .date)
             } header: {
                 Text("About \(partner)")
             }
@@ -99,16 +99,15 @@ struct ForPartnerPane: View {
         newNoteText = ""
     }
 
+    /// Birthdays are saved as full dates; older "MM-DD" ones show with the year 2000.
     private static func birthdayDate(_ key: String?) -> Date {
-        guard let key, key.count == 5,
-              let m = Int(key.prefix(2)), let d = Int(key.suffix(2)) else { return .now }
+        guard let key else { return Calendar.current.date(from: DateComponents(year: 2000, month: 1, day: 1)) ?? .now }
+        if let full = PersonalContent.date(key) { return full }
+        guard key.count == 5, let m = Int(key.prefix(2)), let d = Int(key.suffix(2)) else { return .now }
         return Calendar.current.date(from: DateComponents(year: 2000, month: m, day: d)) ?? .now
     }
 
-    private static func birthdayKey(_ date: Date) -> String {
-        let c = Calendar.current.dateComponents([.month, .day], from: date)
-        return String(format: "%02d-%02d", c.month ?? 1, c.day ?? 1)
-    }
+    private static func birthdayKey(_ date: Date) -> String { PersonalContent.key(date) }
 
     private static func dayLabel(_ key: String) -> String {
         PersonalContent.date(key)?.formatted(date: .abbreviated, time: .omitted) ?? key
