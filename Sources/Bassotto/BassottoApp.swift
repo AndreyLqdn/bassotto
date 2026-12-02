@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        SystemNotifications.shared.start()
         stage.openDashboard = { [unowned self] in dashboard.show() }
         stage.weather = weather
         stage.stats = stats
@@ -104,11 +105,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !stage.isVisible || idle > 120 else { return }
         let content = UNMutableNotificationContent()
         content.title = from
+        // Texts, voice messages and files already get their own notification (with Reply).
         switch message.kind {
-        case .text: content.body = message.text ?? ""
         case .photo: content.body = "📸 Sent you a photo"
-        case .voice: content.body = "🎙️ Voice message"
-        case .file: content.body = "📎 \(message.fileName ?? "A file")"
         case .ping: content.body = "❤️ Thinking of you"
         default: return
         }
