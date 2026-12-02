@@ -147,19 +147,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))      // let it go out
     }
 
-    /// Shows what a message from your person looks like (banner, sound, heart on the dog).
-    func previewMessageBanner() {
-        let from = messenger.partnerName ?? "Your person"
-        stage.play("Woof")
-        stage.dog?.showHeart(true)
-        stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from,
-                   message: "This is a test 🐾 Hover me to see the buttons.",
-                   buttons: [.init(title: "Reply", prominent: true) { [unowned self] in dashboard.show(section: .messages) },
-                             .init(title: "🤍") {}],
-                   dismissAfter: 15, evenIfQuiet: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.stage.dog?.showHeart(false) }
-    }
-
     /// She's seen her messages: the dog puts down the polaroid and the heart.
     func clearMessageBadges() {
         messenger.markAllRead()
