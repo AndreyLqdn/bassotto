@@ -84,13 +84,18 @@ private struct StatusView: View {
 
             HStack(spacing: 8) {
                 if focus.isRunning {
-                    Button("Stop", role: .destructive) { focus.stop() }
+                    if focus.mode == .rest, focus.session != nil {
+                        Button("Skip break") { focus.skipBreak() }.buttonStyle(.bordered)
+                    }
+                    Button(focus.session != nil ? "End" : "Stop", role: .destructive) { focus.stop() }
                         .buttonStyle(.bordered)
                     Button("+5 min") { focus.extend(minutes: 5) }
                         .buttonStyle(.bordered)
                 } else {
-                    Button { focus.start(minutes: settings.focusMinutes) } label: {
-                        Label("Start focus", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    Button { settings.startFocus(on: focus) } label: {
+                        Label(settings.sessionMinutes > settings.focusMinutes
+                              ? "Start \(Companion.hours(settings.sessionMinutes))" : "Start focus",
+                              systemImage: "play.fill").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.orange)
@@ -108,6 +113,11 @@ private struct StatusView: View {
 
             if showSettings {
                 VStack(spacing: 6) {
+                    Picker("Session", selection: $settings.sessionMinutes) {
+                        ForEach([0, 60, 120, 180, 240], id: \.self) { m in
+                            Text(m == 0 ? "One round" : Companion.hours(m)).tag(m)
+                        }
+                    }
                     Stepper(value: $settings.focusMinutes, in: 5...120, step: 5) {
                         LabeledContent("Focus", value: "\(settings.focusMinutes) min")
                     }
@@ -115,7 +125,7 @@ private struct StatusView: View {
                         LabeledContent("Break", value: "\(settings.breakMinutes) min")
                     }
                     Toggle("Sounds", isOn: $settings.soundsOn)
-                    LabeledContent("Done today", value: "\(focus.completedToday) focus · \(focus.breaksToday) breaks")
+                    LabeledContent("Today", value: "\(Int(focus.focusedSecondsToday / 60)) min · \(focus.completedToday) rounds")
                         .foregroundStyle(.secondary)
                 }
                 .font(.callout)

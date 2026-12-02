@@ -19,6 +19,10 @@ struct Message: Codable, Identifiable, Sendable, Equatable {
         /// What you wrote for your person (their name, dates, notes), as encrypted JSON.
         /// Applied on their Mac, never shown in the chat.
         case personal
+        /// "I'm here": online / away / offline, plus today's keys and focus time.
+        case presence
+        /// Your profile photo (small JPEG).
+        case avatar
         /// "Got it": the other Mac received a message (by id).
         case ack
         /// "Please send that photo again": it expired on the relay before this Mac could fetch it.
@@ -115,6 +119,20 @@ final class Messenger {
         var target: String?
         /// Voice messages: length in seconds.
         var dur: Double?
+        /// Presence: "online", "away" or "offline", and today's totals ("YYYY-MM-DD").
+        var state: String?
+        var keys: Int?
+        var focus: Int?
+        var day: String?
+    }
+
+    /// The other Mac's last "I'm here".
+    struct Presence: Codable, Sendable, Equatable {
+        var state: String
+        var at: Date
+        var keys: Int?
+        var focusSeconds: Int?
+        var day: String?
     }
 
     /// The partner's last shared approximate location.
@@ -160,6 +178,31 @@ final class Messenger {
     @ObservationIgnored var onPersonal: (Data) -> Void = { _ in }
     /// When your personal content was last confirmed by the other Mac.
     private(set) var personalDeliveredAt: Date?
+    /// Their last presence signal.
+    private(set) var partnerPresence: Presence?
+    /// Their profile photo, if they set one (a JPEG kept in Application Support).
+    private(set) var partnerAvatarPath: String?
+    /// Your own profile photo.
+    private(set) var myAvatarPath: String?
+
+    /// Online = their Mac said so in the last 12 minutes (it says it every 10 while in use).
+    var partnerOnline: Bool {
+        guard let p = partnerPresence else { return false }
+        return p.state == "online" && Date().timeIntervalSince(p.at) < 12 * 60
+    }
+
+    /// Their keys today, if their last signal is from today.
+    var partnerKeysToday: Int? {
+        guard let p = partnerPresence, p.day == PersonalContent.key(.now) else { return nil }
+        return p.keys
+    }
+
+    /// Their focus time today (seconds), if their last signal is from today.
+    var partnerFocusToday: Int? {
+        guard let p = partnerPresence, p.day == PersonalContent.key(.now) else { return nil }
+        return p.focusSeconds
+    }
+
     /// Personal content is waiting to be delivered.
     var personalPending: Bool { outbox.contains { $0.envelope.kind == .personal } }
 
@@ -379,6 +422,70 @@ final class Messenger {
         Task { await flushOutbox() }
     }
 
+    @ObservationIgnored private var lastPresence: (state: String, at: Date, keys: Int)?
+
+    /// Tells the other Mac you're here (best effort, not stored, never shown in the chat).
+    /// Sent when the state changes, and every 10 minutes while online.
+    func sendPresence(state: String, keys: Int, focusSeconds: Int, force: Bool = false) {
+        guard pairing != nil else { return }
+        if !force, let last = lastPresence, last.state == state,
+           state != "online" || Date().timeIntervalSince(last.at) < 10 * 60 { return }
+        guard var envelope = try? makeEnvelope(kind: .presence) else { return }
+        envelope.state = state
+        envelope.keys = keys
+        envelope.focus = focusSeconds
+        envelope.day = PersonalContent.key(.now)
+        lastPresence = (state, .now, keys)
+        Task { try? await publish(envelope) }
+    }
+
+    /// Sets your profile photo (resized to 256 px) and sends it to your person.
+    /// Sets your profile photo from a ready JPEG (already cropped) and sends it.
+    func setAvatar(jpeg: Data) throws {
+        let path = keptURL.appendingPathComponent("avatar-me.jpg")
+        try FileManager.default.createDirectory(at: keptURL, withIntermediateDirectories: true)
+        try jpeg.write(to: path, options: .atomic)
+        myAvatarPath = nil            // nudge views to reload the image
+        myAvatarPath = path.path
+        save()
+        sendAvatar()
+    }
+
+    func setAvatar(from url: URL) throws {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 256,
+              ] as CFDictionary) else { throw SendError.unreadableImage }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { throw SendError.unreadableImage }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw SendError.unreadableImage }
+        let path = keptURL.appendingPathComponent("avatar-me.jpg")
+        try FileManager.default.createDirectory(at: keptURL, withIntermediateDirectories: true)
+        try (out as Data).write(to: path, options: .atomic)
+        myAvatarPath = path.path
+        save()
+        sendAvatar()
+    }
+
+    func removeAvatar() {
+        if let myAvatarPath { try? FileManager.default.removeItem(atPath: myAvatarPath) }
+        myAvatarPath = nil
+        save()
+    }
+
+    /// Sends your photo (again), e.g. after pairing.
+    func sendAvatar() {
+        guard pairing != nil, let path = myAvatarPath, FileManager.default.fileExists(atPath: path),
+              let envelope = try? makeEnvelope(kind: .avatar) else { return }
+        outbox.removeAll { $0.envelope.kind == .avatar }
+        outbox.append(Outgoing(envelope: envelope, path: path))
+        save()
+        Task { await flushOutbox() }
+    }
+
     /// Sends a "thinking of you" heart.
     func sendPing() {
         guard let envelope = try? makeEnvelope(kind: .ping) else { lastError = SendError.notPaired.errorDescription; return }
@@ -462,10 +569,10 @@ final class Messenger {
             save()
         }
         for out in outbox {
-            let retry = [.photo, .file, .voice, .personal].contains(out.envelope.kind) ? Self.photoRetry : Self.messageRetry
+            let retry = [.photo, .file, .voice, .personal, .avatar].contains(out.envelope.kind) ? Self.photoRetry : Self.messageRetry
             guard out.publishedAt.map({ now.timeIntervalSince($0) >= retry }) ?? true else { continue }
             do {
-                if [.photo, .file, .voice, .personal].contains(out.envelope.kind) {
+                if [.photo, .file, .voice, .personal, .avatar].contains(out.envelope.kind) {
                     let mine = messages.first(where: { $0.id == out.envelope.id })
                     guard let path = out.path ?? mine?.photoPath ?? mine?.filePath,
                           let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
@@ -663,6 +770,28 @@ final class Messenger {
                 onReceive(message)
             }
             control(.ack, target: envelope.id)        // also for duplicates, so the sender stops
+        case .presence:
+            if let state = envelope.state {
+                partnerPresence = Presence(state: state, at: sent, keys: envelope.keys,
+                                           focusSeconds: envelope.focus, day: envelope.day)
+                save()
+            }
+        case .avatar:
+            if let link = event.attachment.flatMap({ URL(string: $0.url) }),
+               let (data, response) = try? await session.data(from: link),
+               (try? Self.check(response)) != nil,
+               let jpeg = try? pairing.open(data) {
+                let path = keptURL.appendingPathComponent("avatar-partner.jpg")
+                try? FileManager.default.createDirectory(at: keptURL, withIntermediateDirectories: true)
+                if (try? jpeg.write(to: path, options: .atomic)) != nil {
+                    partnerAvatarPath = nil          // nudge views to reload the image
+                    partnerAvatarPath = path.path
+                    save()
+                }
+                control(.ack, target: envelope.id)
+            } else {
+                control(.resend, target: envelope.id)
+            }
         case .personal:
             if let link = event.attachment.flatMap({ URL(string: $0.url) }),
                let (data, response) = try? await session.data(from: link),
@@ -798,6 +927,9 @@ final class Messenger {
         var outbox: [Outgoing]?
         var saidHelloTo: String?
         var personalDeliveredAt: Date?
+        var partnerPresence: Presence?
+        var partnerAvatarPath: String?
+        var myAvatarPath: String?
     }
 
     private func updateMessage(_ id: String, _ change: (inout Message) -> Void) {
@@ -825,13 +957,17 @@ final class Messenger {
         outbox = stored.outbox ?? []
         saidHelloTo = stored.saidHelloTo
         personalDeliveredAt = stored.personalDeliveredAt
+        partnerPresence = stored.partnerPresence
+        partnerAvatarPath = stored.partnerAvatarPath
+        myAvatarPath = stored.myAvatarPath
     }
 
     private func save() {
         let stored = Stored(messages: messages, lastEventID: lastEventID, partnerName: partnerName,
                             partnerLastSeen: partnerLastSeen, partnerLocation: partnerSharedLocation,
                             lastLocationSentAt: lastLocationSentAt, outbox: outbox, saidHelloTo: saidHelloTo,
-                            personalDeliveredAt: personalDeliveredAt)
+                            personalDeliveredAt: personalDeliveredAt, partnerPresence: partnerPresence,
+                            partnerAvatarPath: partnerAvatarPath, myAvatarPath: myAvatarPath)
         do {
             try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(stored).write(to: storeURL, options: .atomic)

@@ -68,6 +68,10 @@ final class AppSettings {
     var soundsOn: Bool { didSet { defaults.set(soundsOn, forKey: "soundsOn") } }
     var motion: MotionPreference { didSet { defaults.set(motion.rawValue, forKey: "motion") } }
     var breakMinutes: Int { didSet { defaults.set(breakMinutes, forKey: "breakMinutes") } }
+    /// Pomodoro sessions: how long a session runs (0 = just one round), the long break and how often.
+    var sessionMinutes: Int { didSet { defaults.set(sessionMinutes, forKey: "sessionMinutes") } }
+    var longBreakMinutes: Int { didSet { defaults.set(longBreakMinutes, forKey: "longBreakMinutes") } }
+    var longBreakEvery: Int { didSet { defaults.set(longBreakEvery, forKey: "longBreakEvery") } }
     /// When the end-of-day summary appears.
     var eveningHour: Int { didSet { defaults.set(eveningHour, forKey: "eveningHour") } }
     /// When he starts getting tired (winding down an hour before) and goes to bed.
@@ -115,6 +119,9 @@ final class AppSettings {
         soundsOn = defaults.object(forKey: "soundsOn") as? Bool ?? true
         motion = MotionPreference(rawValue: defaults.string(forKey: "motion") ?? "") ?? .full
         breakMinutes = Self.int(defaults, "breakMinutes", 5)
+        sessionMinutes = defaults.object(forKey: "sessionMinutes") as? Int ?? 120
+        longBreakMinutes = Self.int(defaults, "longBreakMinutes", 15)
+        longBreakEvery = Self.int(defaults, "longBreakEvery", 4)
         eveningHour = Self.int(defaults, "eveningHour", 18)
         bedtimeHour = Self.int(defaults, "bedtimeHour", 23)
         waterEvery = defaults.object(forKey: "waterEvery") as? Int ?? 60
@@ -130,6 +137,18 @@ final class AppSettings {
         dogScale = scale > 0 ? scale : 1
         if let xy = defaults.array(forKey: "customOrigin") as? [Double], xy.count == 2 {
             customOrigin = CGPoint(x: xy[0], y: xy[1])
+        }
+    }
+
+    /// Starts focus the way she likes it: a session of `sessionMinutes`, or a single round.
+    @MainActor
+    func startFocus(on focus: FocusTimer, sessionMinutes override: Int? = nil) {
+        let total = override ?? sessionMinutes
+        if total > focusMinutes {
+            focus.startSession(totalMinutes: total, focus: focusMinutes, shortBreak: breakMinutes,
+                               longBreak: longBreakMinutes, longEvery: longBreakEvery)
+        } else {
+            focus.start(minutes: focusMinutes)
         }
     }
 

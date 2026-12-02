@@ -103,7 +103,7 @@ final class HUD {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = true
+        p.hasShadow = false
         p.level = .statusBar
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.isReleasedWhenClosed = false
@@ -187,9 +187,10 @@ private struct HUDBanner: View {
         .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture { (buttons.first?.action ?? close)() }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.35), lineWidth: 0.5))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.black.opacity(0.08), lineWidth: 0.5).padding(-0.5))
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        // One hairline and one soft shadow, like a macOS notification (the window itself
+        // has no shadow: on a transparent window it draws a hard outline around the card).
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
         .overlay(alignment: .topLeading) {
             if hovering {
                 SwiftUI.Button(action: close) {

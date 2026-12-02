@@ -39,7 +39,7 @@ final class MicMonitor {
         rebindInputDevice()
 
         // Cheap safety net in case a notification is missed.
-        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
         RunLoop.main.add(timer, forMode: .common)

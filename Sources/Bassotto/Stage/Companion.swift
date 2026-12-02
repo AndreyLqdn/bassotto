@@ -75,7 +75,7 @@ final class Companion {
             self?.capture.toggle()
         }
 
-        every(5) { $0.checkCamera() }
+        every(15) { $0.checkCamera() }
         every(30) { $0.syncCare() }
         every(60) { $0.checkBedtime() }
         every(300) { $0.checkOneThing() }
@@ -225,10 +225,12 @@ final class Companion {
         if radial.isShown { radial.hide(); return }
         let focusRunning = focus.isRunning
         var items: [RadialMenu.Item] = [
-            .init(symbol: focusRunning ? "stop.fill" : "timer", title: focusRunning ? "Stop focus" : "Focus \(settings.focusMinutes) min",
+            .init(symbol: focusRunning ? "stop.fill" : "timer",
+                  title: focusRunning ? (focus.session != nil ? "End session" : "Stop focus")
+                      : (settings.sessionMinutes > settings.focusMinutes ? "Focus session · \(Self.hours(settings.sessionMinutes))" : "Focus \(settings.focusMinutes) min"),
                   tint: .orange) { [weak self] in
                 guard let self else { return }
-                self.focus.toggle(minutes: self.settings.focusMinutes)
+                if self.focus.isRunning { self.focus.stop() } else { self.settings.startFocus(on: self.focus) }
             },
             .init(symbol: "square.and.pencil", title: "Thought or one thing", tint: .yellow) { [weak self] in self?.capture.show() },
             .init(symbol: focusModeOn ? "bell.fill" : "moon.fill", title: focusModeOn ? "End focus mode" : "Quiet for 1 hour",
@@ -257,6 +259,10 @@ final class Companion {
         stage.dog?.say("All gone! So fresh ✨")
         stage.dog?.wag(times: 4)
         stage.play("Pop")
+    }
+
+    static func hours(_ minutes: Int) -> String {
+        minutes % 60 == 0 ? "\(minutes / 60)h" : minutes > 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes) min"
     }
 
     private func every(_ seconds: TimeInterval, _ body: @escaping @MainActor (Companion) -> Void) {

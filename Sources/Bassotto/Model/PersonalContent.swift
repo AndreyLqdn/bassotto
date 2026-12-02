@@ -13,6 +13,8 @@ struct PersonalContent: Codable, Equatable {
 
         private enum CodingKeys: String, CodingKey { case date, text }
         init(date: String, text: String) { self.date = date; self.text = text }
+        /// Same day and text = same note (the id is only for lists).
+        static func == (a: Note, b: Note) -> Bool { a.date == b.date && a.text == b.text }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             date = try c.decode(String.self, forKey: .date)
@@ -23,7 +25,7 @@ struct PersonalContent: Codable, Equatable {
     var humanName: String?        // what the dog calls this person
     var partnerName: String?      // who wrote it (signs the notes)
     var startDate: String?        // "YYYY-MM-DD", the day you got together
-    var birthday: String?         // "MM-DD"
+    var birthday: String?         // "YYYY-MM-DD" (older versions saved "MM-DD")
     var notes: [Note]?
 
     /// What this Mac uses right now (set by ``PersonalStore``).
@@ -70,9 +72,9 @@ struct PersonalContent: Codable, Equatable {
     }
 
     var isBirthdayToday: Bool {
-        guard let b = birthday, b.count == 5 else { return false }
+        guard let b = birthday, b.count >= 5 else { return false }
         let f = DateFormatter(); f.dateFormat = "MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-        return f.string(from: .now) == b
+        return f.string(from: .now) == String(b.suffix(5))
     }
 
     /// The note for today, if there is one.
@@ -90,50 +92,71 @@ struct PersonalContent: Codable, Equatable {
 }
 
 /// Keeps what you write for your person and what they wrote for you, on this Mac only
-/// (Application Support), and sends yours to their Mac encrypted.
+/// (Application Support), and sends yours to their Mac encrypted. Edits are saved as you
+/// type (a draft); Send delivers them.
 @MainActor
 @Observable
 final class PersonalStore {
-    /// What you write for your person (edited in the dashboard).
-    var forPartner: PersonalContent
+    /// What you write for your person (edited in the dashboard; saved as you go).
+    var forPartner: PersonalContent {
+        didSet {
+            Self.write(forPartner, to: draftURL)
+            scheduleSend()
+        }
+    }
+
+    @ObservationIgnored private var pendingSend: Task<Void, Never>?
+
+    /// Sends a couple of seconds after the last change (so typing a name doesn't send 10 times).
+    private func scheduleSend() {
+        pendingSend?.cancel()
+        pendingSend = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, self.hasChanges else { return }
+            try? self.saveAndSend()      // not paired yet: stays as a draft, sent after pairing
+        }
+    }
     /// What your person wrote for you (received, encrypted, from their Mac).
     private(set) var fromPartner: PersonalContent?
-    /// Unsaved edits in the dashboard.
-    var hasChanges: Bool { forPartner != savedForPartner }
+    /// Edits not sent yet.
+    var hasChanges: Bool { lastSent.map { $0 != forPartner } ?? !forPartner.isEmpty }
 
-    @ObservationIgnored private var savedForPartner: PersonalContent
+    @ObservationIgnored private var lastSent: PersonalContent?
     @ObservationIgnored private let dir: URL
     @ObservationIgnored var send: (Data) throws -> Void = { _ in }
+
+    private var draftURL: URL { dir.appendingPathComponent("personal-for-partner.json") }
+    private var sentURL: URL { dir.appendingPathComponent("personal-sent.json") }
 
     init() {
         dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Bassotto", isDirectory: true)
-        var mine = Self.read(dir.appendingPathComponent("personal-for-partner.json"))
+        var draft = Self.read(dir.appendingPathComponent("personal-for-partner.json"))
         // One-time import of the old bundled Personal.json (your own builds): it was written for her.
-        if mine == nil, let url = Bundle.main.url(forResource: "Personal", withExtension: "json"),
+        if draft == nil, let url = Bundle.main.url(forResource: "Personal", withExtension: "json"),
            let data = try? Data(contentsOf: url), let old = try? JSONDecoder().decode(PersonalContent.self, from: data) {
-            mine = old
+            draft = old
         }
-        let initial = mine ?? PersonalContent()
-        forPartner = initial
-        savedForPartner = initial
+        forPartner = draft ?? PersonalContent()
+        lastSent = Self.read(dir.appendingPathComponent("personal-sent.json"))
         fromPartner = Self.read(dir.appendingPathComponent("personal-from-partner.json"))
-        if mine != nil { Self.write(initial, to: dir.appendingPathComponent("personal-for-partner.json")) }
+        if draft != nil { Self.write(forPartner, to: dir.appendingPathComponent("personal-for-partner.json")) }
         refreshShared()
     }
 
-    /// Saves your edits and sends them to your person.
+    /// Sends what you wrote to your person.
     func saveAndSend() throws {
         forPartner.partnerName = Pairing.displayName
-        savedForPartner = forPartner
-        Self.write(forPartner, to: dir.appendingPathComponent("personal-for-partner.json"))
-        refreshShared()
         try send(try JSONEncoder().encode(forPartner))
+        lastSent = forPartner
+        Self.write(forPartner, to: sentURL)
+        refreshShared()
     }
 
-    /// Sends what you wrote again (e.g. right after pairing).
+    /// Sends what you last sent again (e.g. right after pairing).
     func resend() {
-        guard !savedForPartner.isEmpty, let data = try? JSONEncoder().encode(savedForPartner) else { return }
+        if hasChanges { try? saveAndSend(); return }       // a draft written before pairing
+        guard let content = lastSent, !content.isEmpty, let data = try? JSONEncoder().encode(content) else { return }
         try? send(data)
     }
 
@@ -149,7 +172,7 @@ final class PersonalStore {
     /// either side (it's the same day for both of you).
     private func refreshShared() {
         var effective = fromPartner ?? PersonalContent()
-        if effective.startDate.flatMap(PersonalContent.date) == nil { effective.startDate = savedForPartner.startDate }
+        if effective.startDate.flatMap(PersonalContent.date) == nil { effective.startDate = forPartner.startDate }
         PersonalContent.shared = effective
     }
 

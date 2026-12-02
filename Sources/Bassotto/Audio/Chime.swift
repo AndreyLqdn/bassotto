@@ -46,7 +46,7 @@ final class Chime {
     func softPop() { play(popBuffer) }
 
     /// A small, soft "wuf": something arrived from your person.
-    func woof() { play(woofBuffer) }
+    func woof() { if !playRecording("puppy-woof") { play(woofBuffer) } }
 
     /// A real puppy's bark (waking up). Falls back to the synthesized one.
     func happyBarks() { if !playRecording("puppy-bark") { play(happyBarksBuffer) } }
