@@ -47,9 +47,10 @@ TAG="v$VERSION"
 
 step "Checking"
 [[ -z "$(git status --porcelain)" ]] || die "working tree has uncommitted changes; commit or stash them first"
-[[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || die "releases are made from main (git switch main && git pull)"
 git fetch -q origin main || die "couldn't reach origin"
-[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || die "main isn't in sync with GitHub; run git pull (or push) first"
+# From main, or from any checkout sitting exactly on origin/main (e.g. a worktree).
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] \
+  || die "releases are made from main, in sync with GitHub (git switch main && git pull)"
 CURRENT="$($PB -c "Print :CFBundleShortVersionString" "$APP_PLIST")"
 BUILD_NUM="$($PB -c "Print :CFBundleVersion" "$APP_PLIST")"
 [[ "$BUILD_NUM" =~ ^[0-9]+$ ]] || die "CFBundleVersion '$BUILD_NUM' is not a whole number"
@@ -135,7 +136,7 @@ git diff --quiet -- "$WIDGET_PLIST" || git add "$WIDGET_PLIST"
 git commit -q -m "Release $VERSION"
 COMMITTED=1
 git tag -a "$TAG" -m "Bassotto $VERSION"
-git push origin HEAD
+git push origin HEAD:main
 git push origin "$TAG"
 
 # --------------------------------------------------------- 7. GitHub release
