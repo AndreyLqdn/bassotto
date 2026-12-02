@@ -42,7 +42,8 @@ struct DashboardView: View {
             switch nav.section ?? .today {
             case .today:
                 OverviewPane(settings: app.settings, focus: app.focus, stats: app.stats, weather: app.weather,
-                             oneThing: app.oneThing, distanceKm: app.distanceKm, partnerName: app.messenger.partnerName)
+                             oneThing: app.oneThing, distanceKm: app.distanceKm, partnerName: app.messenger.partnerName,
+                             partnerKeys: app.messenger.partnerKeysToday, partnerFocus: app.messenger.partnerFocusToday)
             case .onething: OneThingPane(store: app.oneThing)
             case .dog: DogPane(settings: app.settings, stage: app.stage)
             case .focus: FocusPane(settings: app.settings, focus: app.focus)
@@ -178,44 +179,80 @@ private struct FocusPane: View {
     @Bindable var settings: AppSettings
     let focus: FocusTimer
 
+    private static let lengths = [0, 60, 90, 120, 180, 240]
+
     var body: some View {
         Form {
             Section {
                 VStack(spacing: 14) {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         let remaining = focus.isRunning ? focus.remaining : TimeInterval(settings.focusMinutes * 60)
-                        VStack(spacing: 10) {
+                        VStack(spacing: 8) {
+                            Text(focus.isRunning ? (focus.mode == .focus ? "Focusing" : "On a break") : "Ready")
+                                .font(.headline).foregroundStyle(.secondary)
                             Text(Self.clock(remaining))
                                 .font(.system(size: 54, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                             ProgressView(value: focus.isRunning ? 1 - remaining / max(focus.duration, 1) : 0)
+                                .tint(focus.mode == .rest && focus.isRunning ? .teal : .orange)
                                 .frame(maxWidth: 320)
+                            if let s = focus.session {
+                                Text("Round \(s.roundsDone + (focus.mode == .focus ? 1 : 0)) of ~\(s.plannedRounds) · until \(s.endsAt.formatted(date: .omitted, time: .shortened))")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
                         }
                     }
-                    Button(focus.isRunning ? "Stop" : "Start focus") { focus.toggle(minutes: settings.focusMinutes) }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .keyboardShortcut(.defaultAction)
+                    HStack(spacing: 10) {
+                        if focus.isRunning {
+                            if focus.mode == .rest, focus.session != nil {
+                                Button("Skip break") { focus.skipBreak() }.controlSize(.large)
+                            }
+                            Button(focus.session != nil ? "End session" : "Stop", role: .destructive) { focus.stop() }
+                                .controlSize(.large)
+                        } else {
+                            Button(settings.sessionMinutes > settings.focusMinutes
+                                   ? "Start \(Companion.hours(settings.sessionMinutes)) session" : "Start focus") {
+                                settings.startFocus(on: focus)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.orange)
+                            .controlSize(.large)
+                            .keyboardShortcut(.defaultAction)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
             }
 
-            Section("Session") {
-                Stepper(value: $settings.focusMinutes, in: 5...120, step: 5) {
-                    LabeledContent("Length", value: "\(settings.focusMinutes) min")
-                }
-                .disabled(focus.isRunning)
-                Stepper(value: $settings.breakMinutes, in: 1...30) {
-                    LabeledContent("Break", value: "\(settings.breakMinutes) min")
-                }
-                LabeledContent("Completed today", value: "\(focus.completedToday)")
-            }
-
             Section {
-                Text("A bar under him shows the time left. When it's done he lets you know, with a notification and a soft sound.")
-                    .foregroundStyle(.secondary)
+                Picker("Session", selection: $settings.sessionMinutes) {
+                    ForEach(Self.lengths, id: \.self) { m in
+                        Text(m == 0 ? "Just one round" : Companion.hours(m)).tag(m)
+                    }
+                }
+                Stepper(value: $settings.focusMinutes, in: 5...120, step: 5) {
+                    LabeledContent("Focus", value: "\(settings.focusMinutes) min")
+                }
+                Stepper(value: $settings.breakMinutes, in: 1...30) {
+                    LabeledContent("Short break", value: "\(settings.breakMinutes) min")
+                }
+                Stepper(value: $settings.longBreakMinutes, in: 5...45, step: 5) {
+                    LabeledContent("Long break", value: "\(settings.longBreakMinutes) min")
+                }
+                Stepper(value: $settings.longBreakEvery, in: 2...8) {
+                    LabeledContent("Long break every", value: "\(settings.longBreakEvery) rounds")
+                }
+            } header: {
+                Text("Pomodoro")
+            }
+            .disabled(focus.isRunning)
+
+            Section("Today") {
+                LabeledContent("Focused", value: Self.duration(focus.focusedSecondsToday))
+                LabeledContent("Rounds", value: "\(focus.completedToday)")
+                LabeledContent("Breaks", value: "\(focus.breaksToday)")
             }
         }
         .formStyle(.grouped)
@@ -225,6 +262,11 @@ private struct FocusPane: View {
     static func clock(_ t: TimeInterval) -> String {
         let s = Int(t.rounded(.up))
         return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+
+    static func duration(_ seconds: TimeInterval) -> String {
+        let m = Int(seconds / 60)
+        return m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m) min"
     }
 }
 
@@ -294,13 +336,17 @@ private struct StatsPane: View {
 
 /// Hosts the dashboard in a regular window (the app itself lives in the menu bar).
 @MainActor
-final class DashboardWindow {
+final class DashboardWindow: NSObject, NSWindowDelegate {
     let nav = DashboardNav()
     private var window: NSWindow?
     private let makeView: () -> DashboardView
 
     init(makeView: @escaping () -> DashboardView) { self.makeView = makeView }
 
+    /// Opens the dashboard and gives it the keyboard. Bassotto normally lives only in the menu
+    /// bar (an "accessory" app), and macOS often won't make such an app active, so typing went
+    /// to the app behind. While the dashboard is open he becomes a regular app (Dock icon),
+    /// and goes back to the menu bar when it closes.
     func show(section: DashboardView.Section? = nil) {
         if let section { nav.section = section }
         if window == nil {
@@ -311,10 +357,21 @@ final class DashboardWindow {
             w.toolbarStyle = .unified
             w.contentViewController = NSHostingController(rootView: makeView())
             w.isReleasedWhenClosed = false
+            w.delegate = self
             w.center()
             window = w
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+        // Activation can land a moment later: make sure the window ends up key.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            NSApp.activate()
+            self?.window?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
     }
 }

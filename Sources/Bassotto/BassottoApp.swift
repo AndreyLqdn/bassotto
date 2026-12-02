@@ -69,11 +69,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updater.start()
 
         messenger.onReceive = { [unowned self] message in received(message) }
+        startPresence()
         personal.send = { [unowned self] data in try messenger.sendPersonal(data) }
         messenger.onPersonal = { [unowned self] json in personal.received(json) }
         messenger.onHello = { [unowned self] name in
-            // Just paired: send what you wrote for them, and share the approximate location.
+            // Just paired: send what you wrote for them, your photo and a first "I'm here",
+            // and share the approximate location.
             personal.resend()
+            messenger.sendAvatar()
+            sendPresence(force: true)
             if settings.shareLocation { location.requestAndStart() }
             stage.dog?.burstHearts()
             stage.dog?.wag(times: 5)
@@ -93,6 +97,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if OnboardingWindow.isNeeded { showOnboarding() }
     }
 
+    /// When he's put to bed or she's away from the Mac, messages also become real macOS
+    /// notifications, so they wait in Notification Center until she's back.
+    private func notifyIfAway(_ message: Message, from: String) {
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        guard !stage.isVisible || idle > 120 else { return }
+        let content = UNMutableNotificationContent()
+        content.title = from
+        switch message.kind {
+        case .text: content.body = message.text ?? ""
+        case .photo: content.body = "📸 Sent you a photo"
+        case .voice: content.body = "🎙️ Voice message"
+        case .file: content.body = "📎 \(message.fileName ?? "A file")"
+        case .ping: content.body = "❤️ Thinking of you"
+        default: return
+        }
+        content.sound = settings.soundsOn ? .default : nil
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: message.id, content: content, trigger: nil))
+    }
+
+    // MARK: Presence ("I'm here", with today's keys and focus time)
+
+    private var presenceTimer: Timer?
+
+    private func startPresence() {
+        presenceTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sendPresence() }
+        }
+        presenceTimer?.tolerance = 10
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(self, selector: #selector(macWillSleep), name: NSWorkspace.willSleepNotification, object: nil)
+        ws.addObserver(self, selector: #selector(macDidWake), name: NSWorkspace.didWakeNotification, object: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.sendPresence(force: true) }
+    }
+
+    /// Online while she's using the Mac (input in the last 5 minutes), away otherwise.
+    private func sendPresence(state: String? = nil, force: Bool = false) {
+        stats.sample()
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        messenger.sendPresence(state: state ?? (idle < 300 ? "online" : "away"), keys: stats.todayTotal,
+                               focusSeconds: Int(focus.focusedSecondsToday), force: force)
+    }
+
+    @objc private func macWillSleep() { sendPresence(state: "offline", force: true) }
+    @objc private func macDidWake() { DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.sendPresence(force: true) } }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        sendPresence(state: "offline", force: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))      // let it go out
+    }
+
     /// She's seen her messages: the dog puts down the polaroid and the heart.
     func clearMessageBadges() {
         messenger.markAllRead()
@@ -107,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func received(_ message: Message) {
         let from = messenger.partnerName ?? "Your person"
+        notifyIfAway(message, from: from)
         stage.wakeIfAsleep()
         stage.dog?.wag(times: 5)
         stage.play("Woof")
@@ -219,8 +275,15 @@ private struct MenuContent: View {
         }
         Button("Open Dashboard…") { app.dashboard.show() }
             .keyboardShortcut(",")
-        Button(app.focus.isRunning ? "Stop focus session" : "Start focus (\(app.settings.focusMinutes) min)") {
-            app.focus.toggle(minutes: app.settings.focusMinutes)
+        if app.focus.isRunning {
+            Button(app.focus.session != nil ? "End focus session" : "Stop focus") { app.focus.stop() }
+        } else {
+            Menu("Start focus") {
+                Button("One round (\(app.settings.focusMinutes) min)") { app.settings.startFocus(on: app.focus, sessionMinutes: 0) }
+                ForEach([60, 120, 180, 240], id: \.self) { m in
+                    Button("Session · \(Companion.hours(m))") { app.settings.startFocus(on: app.focus, sessionMinutes: m) }
+                }
+            }
         }
         Button(app.companion.focusModeOn ? "End focus mode" : "Focus mode: quiet for 1 hour") {
             app.companion.setFocusMode(minutes: app.companion.focusModeOn ? nil : 60)

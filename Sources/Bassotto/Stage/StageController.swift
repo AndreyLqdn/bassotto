@@ -30,6 +30,7 @@ final class StageController: NSObject {
     /// Today's one thing (shown in the pill under him), nil when there's none or it's done.
     @ObservationIgnored var oneThingText: () -> String? = { nil }
     @ObservationIgnored private var shownNote: String?
+    @ObservationIgnored private var sessionJustEnded = false
     /// True while he poofs away or back.
     @ObservationIgnored private var transitioning = false
     /// Where he was when put to bed (he comes back there).
@@ -64,7 +65,8 @@ final class StageController: NSObject {
 
         hud.onAnyButton = { [weak self] in self?.chime.stop() }
         focus.onStart = { [weak self] mode, total, remaining in self?.sessionStarted(mode, total: total, remaining: remaining) }
-        focus.onEnd = { [weak self] mode, finished in self?.sessionEnded(mode, finished: finished) }
+        focus.onEnd = { [weak self] mode, finished, continuing in self?.roundEnded(mode, finished: finished, continuing: continuing) }
+        focus.onSessionEnd = { [weak self] rounds, finished in self?.sessionOver(rounds: rounds, finished: finished) }
 
         moments.eveningHour = { [weak self] in self?.settings.eveningHour ?? 18 }
         moments.present = { [weak self] moment in self?.present(moment) ?? false }
@@ -92,7 +94,7 @@ final class StageController: NSObject {
             guard let self else { return }
             self.chime.stop()
             self.wakeIfAsleep()
-            self.focus.toggle(minutes: self.settings.focusMinutes)
+            if self.focus.isRunning { self.focus.stop() } else { self.settings.startFocus(on: self.focus) }
         }
         dog.onBadgeClick = { [weak self] in self?.onBadgeClick() }
         dog.onBarClick = { [weak self, weak dog] in if let dog { self?.onBarClick(dog.barAnchor) } }
@@ -121,17 +123,61 @@ final class StageController: NSObject {
         dog?.showFocusBar(total: total, remaining: remaining)
         updateFocusText()
         let minutes = Int((remaining / 60).rounded())
+        let round = focus.session.map { " · round \($0.roundsDone + 1) of ~\($0.plannedRounds)" } ?? ""
         if mode == .focus {
             dog?.say("Focus: \(minutes) min")
-            hud.show(icon: "timer", tint: [.orange, .pink], title: "Focus · \(minutes) min",
-                     message: oneThingText().map { "On: \($0)" } ?? "I'll keep watch. You've got this.",
-                     buttons: [.init(title: "Stop") { [weak self] in self?.focus.stop() },
-                               .init(title: "+5m") { [weak self] in self?.focus.extend(minutes: 5) }],
-                     dismissAfter: 4)
+            // In a session the first round gets the card; later rounds just a chime and a word.
+            if focus.session == nil || focus.session?.roundsDone == 0 {
+                let until = focus.session.map { " until \($0.endsAt.formatted(date: .omitted, time: .shortened))" } ?? ""
+                hud.show(icon: "timer", tint: [.orange, .pink], title: "Focus · \(minutes) min\(round)",
+                         message: (oneThingText().map { "On: \($0)" } ?? "I'll keep watch. You've got this.")
+                            + (focus.session != nil ? " Session\(until)." : ""),
+                         buttons: [.init(title: focus.session != nil ? "End session" : "Stop") { [weak self] in self?.focus.stop() },
+                                   .init(title: "+5m") { [weak self] in self?.focus.extend(minutes: 5) }],
+                         dismissAfter: 5)
+            }
         } else {
-            dog?.say("Break: \(minutes) min")
+            dog?.say(minutes >= 10 ? "Long break: \(minutes) min ☕️" : "Break: \(minutes) min ☕️")
         }
         play("Tink")
+    }
+
+    /// The end of a whole session: the gentle alarm and a little celebration.
+    private func sessionOver(rounds: Int, finished: Bool) {
+        sessionJustEnded = finished
+        guard finished else { return }
+        wakeIfAsleep()
+        dog?.wag(times: 6)
+        dog?.burstHearts()
+        play("Glass")
+        dog?.say("Session done! 🎉", seconds: 5)
+        hud.show(icon: "checkmark.seal.fill", tint: [.green], title: "Session done 🎉",
+                 message: "\(rounds) focus round\(rounds == 1 ? "" : "s"). Go stretch, you earned it.",
+                 buttons: [.init(title: "Thanks!") {}], dismissAfter: 20)
+    }
+
+    /// The end of one round. Inside a session the next round starts on its own.
+    private func roundEnded(_ mode: FocusTimer.Mode, finished: Bool, continuing: Bool) {
+        if continuing {
+            wakeIfAsleep()
+            dog?.wag(times: 3)
+            if mode == .focus {
+                let next = focus.session.map { $0.roundsDone % $0.longEvery == 0 ? $0.longBreak : $0.shortBreak } ?? settings.breakMinutes
+                hud.show(icon: "cup.and.saucer.fill", tint: [.pink], title: "Break · \(next) min",
+                         message: "Round done. Look away from the screen, I'll call you back.",
+                         buttons: [.init(title: "Skip break") { [weak self] in self?.focus.skipBreak() },
+                                   .init(title: "End session") { [weak self] in self?.focus.stop() }],
+                         dismissAfter: 8)
+            } else {
+                hud.show(icon: "timer", tint: [.orange], title: "Back to focus 🐾",
+                         message: oneThingText().map { "On: \($0)" } ?? "Next round, here we go.",
+                         buttons: [.init(title: "End session") { [weak self] in self?.focus.stop() }],
+                         dismissAfter: 6)
+            }
+            return
+        }
+        if sessionJustEnded { sessionJustEnded = false; dog?.hideFocusBar(); shownNote = nil; return }
+        sessionEnded(mode, finished: finished)
     }
 
     private func sessionEnded(_ mode: FocusTimer.Mode, finished: Bool) {
@@ -158,7 +204,7 @@ final class StageController: NSObject {
                      message: "Ready for another round?",
                      buttons: [.init(title: "Start focus", prominent: true) { [weak self] in
                                    guard let self else { return }
-                                   self.focus.start(minutes: self.settings.focusMinutes) },
+                                   self.settings.startFocus(on: self.focus) },
                                .init(title: "Not now") {}],
                      dismissAfter: 15)
         }

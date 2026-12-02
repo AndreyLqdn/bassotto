@@ -10,10 +10,9 @@ struct OverviewPane: View {
     let oneThing: OneThingStore
     let distanceKm: Double?
     let partnerName: String?
+    var partnerKeys: Int?
+    var partnerFocus: Int?
 
-    @State private var cityQuery = ""
-    @State private var cityError: String?
-    @State private var savingCity = false
 
     private let personal = PersonalContent.shared
 
@@ -30,10 +29,12 @@ struct OverviewPane: View {
                         card("Distance", distanceValue, "location.fill", tint: .blue, caption: distanceCaption)
                     }
                     GridRow {
-                        card("Focus today", "\(focus.completedToday)", "timer", tint: .orange,
-                             caption: focus.breaksToday == 1 ? "1 break" : "\(focus.breaksToday) breaks")
-                        card("Keys today", stats.todayTotal.formatted(), "keyboard", tint: .gray,
-                             caption: "Counted on this Mac only")
+                        TimelineView(.periodic(from: .now, by: 30)) { _ in
+                            versus("Focus today", "timer", tint: .orange,
+                                   mine: Int(focus.focusedSecondsToday), theirs: partnerFocus, format: Self.minutes)
+                        }
+                        versus("Keys today", "keyboard", tint: .gray,
+                               mine: stats.todayTotal, theirs: partnerKeys, format: { $0.formatted() })
                     }
                 }
 
@@ -57,7 +58,6 @@ struct OverviewPane: View {
         .navigationTitle("Today")
         .onAppear {
             stats.sample()
-            cityQuery = weather.cityName ?? ""
             Task { await weather.refresh() }
         }
     }
@@ -80,35 +80,60 @@ struct OverviewPane: View {
                             Text("High \(f.high)° · low \(f.low)° · rain \(f.rainChance)%").foregroundStyle(.secondary)
                         }
                     }
+                    if let city = weather.cityName {
+                        Label(city, systemImage: "location.fill").font(.caption).foregroundStyle(.secondary)
+                    }
                 } else if weather.cityName != nil {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text("Pick her city and he'll tell her the weather each morning.").foregroundStyle(.secondary)
+                    Text("Allow location in Settings → Location, and he'll tell you the weather each morning.")
+                        .foregroundStyle(.secondary)
                 }
-                HStack {
-                    TextField("City", text: $cityQuery).textFieldStyle(.roundedBorder).onSubmit(saveCity)
-                    Button("Set", action: saveCity).disabled(cityQuery.trimmingCharacters(in: .whitespaces).isEmpty || savingCity)
-                }
-                if let cityError { Text(cityError).font(.caption).foregroundStyle(.red) }
             }
             .padding(4)
         }
     }
 
-    private func saveCity() {
-        savingCity = true
-        cityError = nil
-        Task {
-            defer { savingCity = false }
-            do {
-                cityQuery = try await weather.setCity(cityQuery)
-                await weather.refresh()
-            } catch WeatherError.notFound {
-                cityError = "Couldn't find that city."
-            } catch {
-                cityError = "No connection right now. Try again later."
+    /// A card comparing the two of you (you first); a crown for whoever's ahead.
+    private func versus(_ title: String, _ icon: String, tint: Color, mine: Int, theirs: Int?,
+                        format: @escaping (Int) -> String) -> some View {
+        let them = partnerName ?? "Them"
+        return VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+            if let theirs {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    stat("You", format(mine), lead: mine > theirs)
+                    stat(them, format(theirs), lead: theirs > mine)
+                }
+            } else {
+                Text(format(mine))
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                Text(partnerName == nil ? "Pair to compare" : "Waiting for \(them)'s numbers")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+        .padding(14)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func stat(_ who: String, _ value: String, lead: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value)
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(lead ? "\(who) 👑" : who).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+
+    static func minutes(_ seconds: Int) -> String {
+        let m = seconds / 60
+        return m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m)m"
     }
 
     private var distanceValue: String {

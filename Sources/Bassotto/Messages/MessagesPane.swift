@@ -234,21 +234,21 @@ private struct ChatView: View {
     private var header: some View {
         HStack(spacing: 12) {
             ZStack(alignment: .bottomTrailing) {
+                AvatarView(path: messenger.partnerAvatarPath, initial: initial, size: 40)
                 Circle()
-                    .fill(Color.pink.gradient)
-                    .frame(width: 40, height: 40)
-                    .overlay(Text(initial).font(.title3.bold()).foregroundStyle(.white))
-                Circle()
-                    .fill(messenger.isConnected ? Color.green : Color.gray)
+                    .fill(messenger.partnerOnline ? Color.green : Color.gray.opacity(0.6))
                     .frame(width: 11, height: 11)
                     .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
-                    .help(messenger.isConnected ? "Connected" : "Reconnecting…")
+                    .help(messenger.partnerOnline ? "Online" : "Not online right now")
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(messenger.partnerName ?? "Your person").font(.headline)
                 Group {
-                    if let seen = messenger.partnerLastSeen {
-                        Text("Last seen \(seen.formatted(.relative(presentation: .named)))")
+                    if messenger.partnerOnline {
+                        Text("Online").foregroundStyle(.green)
+                    } else if let seen = [messenger.partnerPresence?.at, messenger.partnerLastSeen].compactMap({ $0 }).max() {
+                        Text(messenger.partnerPresence?.state == "away" && Date().timeIntervalSince(seen) < 12 * 60
+                             ? "Away" : "Last seen \(seen.formatted(.relative(presentation: .named)))")
                     } else {
                         Text("Hasn’t said hello yet")
                     }
@@ -279,6 +279,19 @@ private struct ChatView: View {
     private var chatSettings: some View {
         Form {
             Section {
+                HStack(spacing: 12) {
+                    AvatarView(path: messenger.myAvatarPath, initial: String(Pairing.displayName.prefix(1)).uppercased(), size: 44)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Your photo").font(.callout.weight(.medium))
+                        HStack {
+                            Button("Choose…") { chooseAvatar() }
+                            if messenger.myAvatarPath != nil {
+                                Button("Remove", role: .destructive) { messenger.removeAvatar() }
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
                 TextField("Your name", text: Binding(get: { Pairing.displayName }, set: { Pairing.displayName = $0 }))
                 Toggle("Share my approximate location", isOn: $shareLocation)
             } footer: {
@@ -569,6 +582,14 @@ private struct ChatView: View {
         }
     }
 
+    private func chooseAvatar() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose your photo"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try messenger.setAvatar(from: url) } catch { sendError = error.localizedDescription }
+    }
+
     private func composerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
@@ -694,5 +715,27 @@ private struct PhotoThumbnail: View {
                 return NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2))
             }.value
         }
+    }
+}
+
+/// A round profile photo, or an initial on pink when there's none.
+struct AvatarView: View {
+    let path: String?
+    let initial: String
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let path, let image = NSImage(contentsOfFile: path) {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Circle().fill(Color.pink.gradient)
+                    .overlay(Text(initial).font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(.white))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+        .id(path)
     }
 }
