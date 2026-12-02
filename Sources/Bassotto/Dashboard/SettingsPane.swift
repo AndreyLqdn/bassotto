@@ -136,6 +136,7 @@ struct SettingsPane: View {
             }
 
             Section {
+                Button("Preview a message banner") { app.previewMessageBanner() }
                 Button("Show the welcome again") { app.showOnboarding() }
             }
         }
