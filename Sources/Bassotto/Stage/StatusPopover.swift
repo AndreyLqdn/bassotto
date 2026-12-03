@@ -41,7 +41,6 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         } else {
             popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         }
-        becomeFrontmost()
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.popover.performClose(nil) }
         }
@@ -66,81 +65,9 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         }
     }
 
-    /// The app she was in before the popover opened; it gets the front back when it closes.
-    private var previousApp: NSRunningApplication?
-
-    /// macOS draws a popover's glass light and frosted only while its app is the active one;
-    /// otherwise it's the grey see-through look. So Bassotto steps in front while the popover is
-    /// open, but any other Bassotto window (the dashboard) goes straight back behind her apps.
-    private func becomeFrontmost() {
-        let me = ProcessInfo.processInfo.processIdentifier
-        let front = NSWorkspace.shared.frontmostApplication
-        guard front?.processIdentifier != me else { return }
-        previousApp = front
-        let behind = NSApp.windows.filter {
-            $0.isVisible && $0.level == .normal && $0 !== popover.contentViewController?.view.window
-        }
-        let topOfFront = front.flatMap { Self.topWindowNumber(of: $0.processIdentifier) }
-        // Activating raises every Bassotto window. Make them invisible first, so the dashboard
-        // never flashes in front; once it's back behind her apps, it reappears where it was.
-        hidden = behind
-        tuckBelow = topOfFront
-        for window in behind { window.alphaValue = 0 }
-        NotificationCenter.default.addObserver(self, selector: #selector(didActivate),
-                                               name: NSApplication.didBecomeActiveNotification, object: nil)
-        NSApp.activateIgnoringOtherApps()
-        popover.contentViewController?.view.window?.makeKey()
-        // Fallback in case the activation notice never comes.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            MainActor.assumeIsolated { self?.reveal() }
-        }
-    }
-
-    private var hidden: [NSWindow] = []
-    private var tuckBelow: Int?
-
-    @objc private func didActivate() {
-        NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
-        tuck()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            MainActor.assumeIsolated { self?.reveal() }
-        }
-    }
-
-    private func tuck() {
-        for window in hidden {
-            if let tuckBelow { window.order(.below, relativeTo: tuckBelow) } else { window.orderBack(nil) }
-        }
-    }
-
-    private func reveal() {
-        NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
-        guard !hidden.isEmpty else { return }
-        tuck()
-        for window in hidden { window.alphaValue = 1 }
-        hidden = []
-    }
-
-    /// The front-most normal window of another app.
-    private static func topWindowNumber(of pid: pid_t) -> Int? {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] else { return nil }
-        return list.first {
-            ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
-        }?[kCGWindowNumber as String] as? Int
-    }
-
     func popoverDidClose(_ notification: Notification) {
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
-        // Back to the app she was in, unless the popover handed over to the focus screen.
-        let previous = previousApp
-        previousApp = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self, NSApp.isActive, !self.app.focusScreen.isShown,
-                  let previous, !previous.isTerminated else { return }
-            previous.activate()
-        }
     }
 }
 
