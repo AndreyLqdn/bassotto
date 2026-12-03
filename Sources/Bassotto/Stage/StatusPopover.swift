@@ -81,16 +81,44 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
             $0.isVisible && $0.level == .normal && $0 !== popover.contentViewController?.view.window
         }
         let topOfFront = front.flatMap { Self.topWindowNumber(of: $0.processIdentifier) }
+        // Activating raises every Bassotto window. Make them invisible first, so the dashboard
+        // never flashes in front; once it's back behind her apps, it reappears where it was.
+        hidden = behind
+        tuckBelow = topOfFront
+        for window in behind { window.alphaValue = 0 }
+        NotificationCenter.default.addObserver(self, selector: #selector(didActivate),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
         NSApp.activateIgnoringOtherApps()
         popover.contentViewController?.view.window?.makeKey()
-        let tuck = {
-            guard let topOfFront else { return }
-            for window in behind { window.order(.below, relativeTo: topOfFront) }
+        // Fallback in case the activation notice never comes.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            MainActor.assumeIsolated { self?.reveal() }
         }
+    }
+
+    private var hidden: [NSWindow] = []
+    private var tuckBelow: Int?
+
+    @objc private func didActivate() {
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
         tuck()
-        for delay in [0.05, 0.2] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { tuck() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            MainActor.assumeIsolated { self?.reveal() }
         }
+    }
+
+    private func tuck() {
+        for window in hidden {
+            if let tuckBelow { window.order(.below, relativeTo: tuckBelow) } else { window.orderBack(nil) }
+        }
+    }
+
+    private func reveal() {
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
+        guard !hidden.isEmpty else { return }
+        tuck()
+        for window in hidden { window.alphaValue = 1 }
+        hidden = []
     }
 
     /// The front-most normal window of another app.
