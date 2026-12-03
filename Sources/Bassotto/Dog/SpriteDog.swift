@@ -182,10 +182,14 @@ final class SpriteDog: NSView {
     private static let clickDelay: TimeInterval = 0.28
 
     /// His head, in screen coordinates (where the quick menu fans out from).
+    /// Where his drawing sits inside this view.
+    var bodyFrame: CGRect { body.frame }
+
     /// The middle of him, just above his back, on screen (where the quick menu fans out from).
     var topCenterOnScreen: CGPoint? {
         guard let window else { return nil }
-        let p = CGPoint(x: body.frame.midX, y: body.frame.maxY - size.height * 0.15)
+        // The drawing's visual middle is a little left of the frame's (his head is on the left).
+        let p = CGPoint(x: body.frame.midX - size.width * 0.06, y: body.frame.maxY - size.height * 0.15)
         return window.convertPoint(toScreen: convert(p, to: nil))
     }
 

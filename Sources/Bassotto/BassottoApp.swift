@@ -46,6 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         messenger.onAllRead = { [unowned self] in
             stage.dog?.showHeart(false)
             stage.dog?.showPolaroid(nil)
+            focusScreen.liveDog?.showHeart(false)
+            focusScreen.liveDog?.showPolaroid(nil)
         }
         stage.openDashboard = { [unowned self] in dashboard.show() }
         stage.weather = weather
@@ -129,6 +131,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// when the session ends. Chained after the stage's own handlers (set in `stage.start()`).
     private func hookFocusScreen() {
         focusScreen.oneThing = { [unowned self] in oneThing.taskDone ? nil : oneThing.task }
+        focusScreen.makeDog = { [unowned self] scale in
+            let dog = SpriteDog(scale: scale)
+            dog.setCoat(settings.coat)
+            dog.setAccessory(settings.accessory == .none ? nil : settings.accessory.rawValue)
+            dog.reduceMotion = settings.reduceMotion
+            dog.onBadgeClick = { [unowned self] in
+                focusScreen.minimize()
+                dashboard.show(section: .messages)
+            }
+            if messenger.unreadCount > 0 { dog.showHeart(true) }
+            return dog
+        }
+        stage.onlyMessages = { [unowned self] in focusScreen.isShown }
         let started = focus.onStart, ended = focus.onEnd
         focus.onStart = { [unowned self] mode, total, remaining in
             started(mode, total, remaining)
@@ -195,6 +210,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         messenger.markAllRead()          // → onAllRead hides the heart and the polaroid
     }
 
+    /// The dog on the full-screen focus screen reacts too (hearts, the polaroid, a word).
+    private func echoOnFocusScreen(_ message: Message, from: String) {
+        guard let dog = focusScreen.liveDog else { return }
+        dog.wag(times: 5)
+        switch message.kind {
+        case .ping:
+            dog.burstHearts()
+            dog.say("\(from) is thinking of you ❤️", seconds: 5)
+        case .photo:
+            if messenger.unreadCount > 0, let url = message.photoURL,
+               let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                dog.showPolaroid(image)
+            }
+            dog.say("Look what \(from) sent! 📸", seconds: 4)
+        default:
+            if messenger.unreadCount > 0 { dog.showHeart(true) }
+            dog.say("\(from) wrote to you 💌", seconds: 4)
+        }
+    }
+
     /// The heart only while something is actually unread (she may already be reading the chat).
     private func showHeartIfUnread() {
         if messenger.unreadCount > 0 { stage.dog?.showHeart(true) }
@@ -207,6 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func received(_ message: Message) {
         let from = messenger.partnerName ?? "Your person"
+        defer { echoOnFocusScreen(message, from: from) }
         notifyIfAway(message, from: from)
         stage.wakeIfAsleep()
         stage.dog?.wag(times: 5)

@@ -15,6 +15,12 @@ final class FocusScreenController {
     private var previousApp: NSRunningApplication?
     /// She minimized it: stay out of the way until this session is over.
     private var minimizedThisSession = false
+    /// Builds her real dog (coat, what he's wearing) at the given scale, for the Bassotto template.
+    var makeDog: (CGFloat) -> SpriteDog? = { _ in nil }
+    /// The live dog on the screen right now (Bassotto template only): reacts to messages.
+    private(set) var liveDog: SpriteDog?
+    var isShown: Bool { window != nil }
+
     /// Today's one thing (nil if none or done), shown under the timer.
     var oneThing: () -> String? = { nil }
     /// The template to use when she opens it by hand while the setting is Off.
@@ -58,8 +64,11 @@ final class FocusScreenController {
         previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
 
         let window = FocusScreenWindow(frame: screen.frame)
+        let style = settings.focusScreen == .off ? Self.fallbackStyle : settings.focusScreen
+        let u = min(screen.frame.width / 1440, screen.frame.height / 900)
+        liveDog = style == .bassotto ? makeDog(BassottoScreenMetrics.dogWidth * u / SpriteDog.baseSize.width) : nil
         window.onEscape = { [weak self] in self?.minimize() }
-        let root = FocusScreenRoot(focus: focus, style: settings.focusScreen == .off ? Self.fallbackStyle : settings.focusScreen,
+        let root = FocusScreenRoot(focus: focus, style: style, liveDog: liveDog,
                                    oneThing: oneThing, reduceMotion: settings.reduceMotion,
                                    minimize: { [weak self] in self?.minimize() })
         window.contentView = NSHostingView(rootView: root)
@@ -85,6 +94,7 @@ final class FocusScreenController {
     func close() {
         guard let window else { return }
         self.window = nil
+        liveDog = nil
         window.onEscape = nil
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = settings.reduceMotion ? 0.12 : 0.3
@@ -134,6 +144,7 @@ final class FocusScreenWindow: NSWindow {
 private struct FocusScreenRoot: View {
     let focus: FocusTimer
     let style: FocusScreenStyle
+    let liveDog: SpriteDog?
     let oneThing: () -> String?
     let reduceMotion: Bool
     let minimize: () -> Void
@@ -147,7 +158,7 @@ private struct FocusScreenRoot: View {
                              round: focus.session.map { "Round \($0.roundsDone + (focus.mode == .focus ? 1 : 0)) of ~\($0.plannedRounds)" },
                              oneThing: oneThing())
         FocusScreenTemplateView(
-            style: style, face: face, controlsVisible: controlsVisible, reduceMotion: reduceMotion,
+            style: style, face: face, liveDog: liveDog, controlsVisible: controlsVisible, reduceMotion: reduceMotion,
             actions: FocusScreenActions(
                 extend: { focus.extend(minutes: 5) },
                 skipBreak: focus.session != nil ? { focus.skipBreak() } : nil,

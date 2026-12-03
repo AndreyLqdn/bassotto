@@ -37,6 +37,8 @@ final class StageController: NSObject {
     @ObservationIgnored private var bedOrigin: CGPoint?
     /// True while he should keep quiet (a call, focus mode): no sounds, no cards.
     @ObservationIgnored var isQuiet: () -> Bool = { false }
+    /// True while the full-screen focus screen is up: only messages get through (evenIfQuiet).
+    @ObservationIgnored var onlyMessages: () -> Bool = { false }
     /// Seconds of inactivity before he falls asleep (shorter at bedtime).
     @ObservationIgnored var sleepAfterOverride: TimeInterval?
     @ObservationIgnored private var lastKeyCount: UInt32 = 0
@@ -531,7 +533,7 @@ final class StageController: NSObject {
     @discardableResult
     func card(icon: String, tint: [Color], title: String, message: String,
               buttons: [HUD.Button], dismissAfter: TimeInterval = 10, evenIfQuiet: Bool = false) -> Bool {
-        guard evenIfQuiet || !isQuiet() else { return false }
+        guard evenIfQuiet || (!isQuiet() && !onlyMessages()) else { return false }
         hud.show(icon: icon, tint: tint, title: title, message: message, buttons: buttons, dismissAfter: dismissAfter)
         return true
     }

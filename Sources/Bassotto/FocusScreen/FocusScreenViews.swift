@@ -15,6 +15,8 @@ struct FocusScreenActions {
 struct FocusScreenTemplateView: View {
     let style: FocusScreenStyle
     let face: FocusFace
+    /// Her real dog (live window only); previews and thumbnails draw the plain art.
+    var liveDog: SpriteDog? = nil
     var controlsVisible = false
     var reduceMotion = false
     var actions = FocusScreenActions()
@@ -27,7 +29,7 @@ struct FocusScreenTemplateView: View {
             ZStack {
                 switch style {
                 case .arc, .off: ArcScreen(face: face, u: u, controls: controls(u, light: true))
-                case .bassotto: BassottoScreen(face: face, u: u, controls: controls(u, light: true))
+                case .bassotto: BassottoScreen(face: face, u: u, liveDog: liveDog, controls: controls(u, light: true))
                 case .flip: FlipScreen(face: face, u: u, reduceMotion: reduceMotion, controls: controls(u, light: true, dim: true))
                 case .minimal: MinimalScreen(face: face, u: u, controls: controls(u, light: false))
                 }
@@ -252,9 +254,15 @@ private struct ArcScreen: View {
 // MARK: - 2. Bassotto
 
 /// Warm rose to terracotta, our cream line-art bassotto, a big bold rounded timer.
+enum BassottoScreenMetrics {
+    /// The dog's drawing width on the 1440×900 design.
+    static let dogWidth: CGFloat = 380
+}
+
 private struct BassottoScreen: View {
     let face: FocusFace
     let u: CGFloat
+    var liveDog: SpriteDog? = nil
     let controls: AnyView
 
     var body: some View {
@@ -262,9 +270,16 @@ private struct BassottoScreen: View {
             background
             VStack(spacing: 0) {
                 ZStack(alignment: .topLeading) {
-                    BassottoArt(asleep: face.isBreak)
-                        .frame(width: 380 * u, height: 380 * u * 376 / 720)
-                    accent
+                    if let liveDog {
+                        // Her own dog, live: same coat and outfit; hearts and photos show up on him.
+                        Color.clear
+                            .frame(width: BassottoScreenMetrics.dogWidth * u, height: BassottoScreenMetrics.dogWidth * u * 376 / 720)
+                            .overlay { LiveDogView(dog: liveDog, asleep: face.isBreak) }
+                    } else {
+                        BassottoArt(asleep: face.isBreak)
+                            .frame(width: BassottoScreenMetrics.dogWidth * u, height: BassottoScreenMetrics.dogWidth * u * 376 / 720)
+                        accent
+                    }
                 }
                 .padding(.bottom, 18 * u)
                 Eyebrow(text: face.isBreak ? "Break" : "Focus", size: 15 * u, color: .white.opacity(0.8), design: .rounded)
@@ -336,6 +351,40 @@ struct BassottoArt: View {
             }
         }
         .aspectRatio(720.0 / 376.0, contentMode: .fit)
+    }
+}
+
+/// Hosts the real SpriteDog, centred on his drawing (his view has room around him for
+/// hearts and speech bubbles, which may spill outside this frame).
+struct LiveDogView: NSViewRepresentable {
+    let dog: SpriteDog
+    let asleep: Bool
+
+    func makeNSView(context: Context) -> DogHost { DogHost(dog: dog) }
+
+    func updateNSView(_ host: DogHost, context: Context) {
+        if asleep != (dog.pose == .asleep) {
+            dog.show(asleep ? .asleep : .awake)
+            dog.showZzz(asleep)
+        }
+        host.needsLayout = true
+    }
+
+    final class DogHost: NSView {
+        let dog: SpriteDog
+        init(dog: SpriteDog) {
+            self.dog = dog
+            super.init(frame: .zero)
+            wantsLayer = true
+            layer?.masksToBounds = false
+            addSubview(dog)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func layout() {
+            super.layout()
+            let body = dog.bodyFrame
+            dog.setFrameOrigin(CGPoint(x: bounds.midX - body.midX, y: bounds.midY - body.midY))
+        }
     }
 }
 
