@@ -222,7 +222,7 @@ final class Companion {
     // MARK: Quick menu (a click on him)
 
     func showQuickMenu() {
-        guard let dog = stage.dog, let point = dog.headOnScreen else { return }
+        guard let dog = stage.dog, let point = dog.topCenterOnScreen else { return }
         if radial.isShown { radial.hide(); return }
         if radial.justClosedByOwnClick { return }        // this click on him just closed it
         let focusRunning = focus.isRunning

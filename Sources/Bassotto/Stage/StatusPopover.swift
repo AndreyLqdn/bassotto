@@ -17,6 +17,7 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
+        popover.hasFullSizeContent = true            // the frosted tint reaches under the arrow too
     }
 
     func toggle(from anchor: NSView) {
@@ -31,7 +32,14 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         // No app activation here: activating brings every Bassotto window forward, so a dashboard
         // left open behind her apps jumped in front. The popover works without it; only the
         // thought field activates the app, when she clicks into it to type.
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        // Point at the top of the dog (not the pill under him), so it sits just above him.
+        var dog: NSView? = anchor
+        while let view = dog, !(view is SpriteDog) { dog = view.superview }
+        if let dog = dog as? SpriteDog {
+            popover.show(relativeTo: dog.popoverRect, of: dog, preferredEdge: .maxY)
+        } else {
+            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        }
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.popover.performClose(nil) }
         }
@@ -52,7 +60,6 @@ private struct StatusView: View {
     let fullScreen: () -> Void
 
     @State private var newThought = ""
-    @State private var showSettings = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -67,7 +74,7 @@ private struct StatusView: View {
         .padding(16)
         .frame(width: 300)
         // Still glass, just a touch more frosted than the bare popover so it reads over anything.
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.45))
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.45).ignoresSafeArea())
     }
 
     // MARK: Timer
@@ -135,36 +142,9 @@ private struct StatusView: View {
                         .buttonStyle(.bordered)
                 }
                 Spacer(minLength: 0)
-                Button { withAnimation(.snappy) { showSettings.toggle() } } label: {
-                    Image(systemName: "slider.horizontal.3")
-                }
-                .buttonStyle(.borderless)
-                .help("Timer settings")
             }
             .controlSize(.regular)
 
-            if showSettings {
-                VStack(spacing: 6) {
-                    Picker("Session", selection: $settings.sessionMinutes) {
-                        ForEach([0, 60, 120, 180, 240], id: \.self) { m in
-                            Text(m == 0 ? "One round" : Companion.hours(m)).tag(m)
-                        }
-                    }
-                    Stepper(value: $settings.focusMinutes, in: 5...120, step: 5) {
-                        LabeledContent("Focus", value: "\(settings.focusMinutes) min")
-                    }
-                    Stepper(value: $settings.breakMinutes, in: 1...30) {
-                        LabeledContent("Break", value: "\(settings.breakMinutes) min")
-                    }
-                    Toggle("Sounds", isOn: $settings.soundsOn)
-                    LabeledContent("Today", value: "\(Int(focus.focusedSecondsToday / 60)) min · \(focus.completedToday) rounds")
-                        .foregroundStyle(.secondary)
-                }
-                .font(.callout)
-                .padding(10)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
         }
     }
 

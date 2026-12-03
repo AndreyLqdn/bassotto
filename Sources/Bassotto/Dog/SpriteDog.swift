@@ -182,6 +182,16 @@ final class SpriteDog: NSView {
     private static let clickDelay: TimeInterval = 0.28
 
     /// His head, in screen coordinates (where the quick menu fans out from).
+    /// The middle of him, just above his back, on screen (where the quick menu fans out from).
+    var topCenterOnScreen: CGPoint? {
+        guard let window else { return nil }
+        let p = CGPoint(x: body.frame.midX, y: body.frame.maxY - size.height * 0.15)
+        return window.convertPoint(toScreen: convert(p, to: nil))
+    }
+
+    /// A tiny spot just above his head, centred on him, in this view (where the timer popover points).
+    var popoverRect: CGRect { CGRect(x: body.frame.midX - 1, y: body.frame.maxY - size.height * 0.17, width: 2, height: 2) }
+
     var headOnScreen: CGPoint? {
         guard let window else { return nil }
         let p = CGPoint(x: body.frame.minX + size.width * 0.24, y: body.frame.maxY - 4)

@@ -504,15 +504,16 @@ private struct MinimalScreen: View {
         }
     }
 
-    /// A soft radial glow: white in the middle, melting into green at the edges, with film grain.
+    /// A soft radial glow: green in the middle, melting into white at the edges, with film grain.
     private var background: some View {
-        let edge = Color(hex: face.isBreak ? 0x8FBDB6 : 0x93BC8E)
-        let mid = Color(hex: face.isBreak ? 0xCFE7E3 : 0xD3E9CC)
+        let core = Color(hex: face.isBreak ? 0x8FC4BC : 0x97C592)
+        let mid = Color(hex: face.isBreak ? 0xC8E5E0 : 0xCDE6C6)
+        let edge = Color(hex: 0xF8FBF5)
         return ZStack {
             edge
             RadialGradient(stops: [
-                .init(color: Color(hex: 0xFBFDF8), location: 0),
-                .init(color: mid, location: 0.45),
+                .init(color: core, location: 0),
+                .init(color: mid, location: 0.5),
                 .init(color: edge, location: 1),
             ], center: UnitPoint(x: 0.5, y: 0.46), startRadius: 0, endRadius: 900 * u)
             GrainOverlay(opacity: 0.22)
