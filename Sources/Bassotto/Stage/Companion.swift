@@ -103,7 +103,8 @@ final class Companion {
     }
 
     private func checkCamera() {
-        let cam = MicMonitor.cameraInUse()
+        // Our own camera sheet lights the camera too; that isn't a call, so keep the last reading.
+        let cam = OwnCamera.isActive ? cameraOn : MicMonitor.cameraInUse()
         if cam != cameraOn { cameraOn = cam; inCall = mic.inCall || cam; stage.setCaptureHidden(inCall); syncCare() }
         if let until = quietUntil, until <= .now {
             quietUntil = nil
