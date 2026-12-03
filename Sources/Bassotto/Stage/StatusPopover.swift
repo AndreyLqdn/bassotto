@@ -37,11 +37,31 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         while let view = dog, !(view is SpriteDog) { dog = view.superview }
         if let dog = dog as? SpriteDog {
             popover.show(relativeTo: dog.popoverRect, of: dog, preferredEdge: .maxY)
+            snapDown(to: dog)
         } else {
             popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         }
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.popover.performClose(nil) }
+        }
+    }
+
+    /// He lives in the Dock's strip, and macOS keeps popovers out of it, so the popover lands
+    /// far above him. Once it's up, slide it down so the arrow's tip sits right on his head.
+    private func snapDown(to dog: SpriteDog) {
+        guard let dogWindow = dog.window else { return }
+        let rect = dog.popoverRect
+        let tip = dogWindow.convertPoint(toScreen: dog.convert(CGPoint(x: rect.midX, y: rect.maxY), to: nil))
+        let move = { [weak self] in
+            guard let window = self?.popover.contentViewController?.view.window else { return }
+            NSLog("Bassotto popover: window minY %.0f, dog head tip %.0f", window.frame.minY, tip.y)
+            guard window.frame.minY > tip.y + 1 else { return }
+            window.setFrameOrigin(CGPoint(x: window.frame.minX, y: tip.y))
+        }
+        move()
+        // Again once the show animation has settled its frame.
+        for delay in [0.0, 0.12, 0.35] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { move() } }
         }
     }
 

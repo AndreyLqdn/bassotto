@@ -563,8 +563,8 @@ private struct MinimalScreen: View {
 
     /// A soft radial glow: green in the middle, melting into white at the edges, with film grain.
     private var background: some View {
-        let core = Color(hex: face.isBreak ? 0x8FC4BC : 0x97C592)
-        let mid = Color(hex: face.isBreak ? 0xC8E5E0 : 0xCDE6C6)
+        let core = Color(hex: face.isBreak ? 0xB4DAD3 : 0xBCDDB6)
+        let mid = Color(hex: face.isBreak ? 0xD9EEEA : 0xDDEED8)
         let edge = Color(hex: 0xF8FBF5)
         return ZStack {
             edge
