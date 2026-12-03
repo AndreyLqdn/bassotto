@@ -8,7 +8,7 @@ struct DashboardView: View {
     @Bindable var nav: DashboardNav
 
     enum Section: String, CaseIterable, Identifiable {
-        case today, onething, dog, focus, messages, forPartner, stats, settings
+        case today, focus, onething, messages, dog, forPartner, stats, settings
         var id: String { rawValue }
         var title: String {
             switch self {

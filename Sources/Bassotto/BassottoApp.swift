@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The focus screen follows the timer: it opens when a focus round starts and closes
     /// when the session ends. Chained after the stage's own handlers (set in `stage.start()`).
     private func hookFocusScreen() {
+        focusScreen.oneThing = { [unowned self] in oneThing.taskDone ? nil : oneThing.task }
         let started = focus.onStart, ended = focus.onEnd
         focus.onStart = { [unowned self] mode, total, remaining in
             started(mode, total, remaining)

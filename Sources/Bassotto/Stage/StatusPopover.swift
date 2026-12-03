@@ -4,23 +4,65 @@ import SwiftUI
 /// What's going on, in an Apple popover above the pill under the dog: the timer (with its
 /// settings), then today's one thing and thoughts, then Focus mode.
 @MainActor
-final class StatusPopover {
+final class StatusPopover: NSObject, NSPopoverDelegate {
     private let popover = NSPopover()
     private let app: AppDelegate
+    /// The app she was in, to hand the keyboard back to when the popover closes.
+    private var previousApp: NSRunningApplication?
 
     init(app: AppDelegate) {
         self.app = app
+        super.init()
         popover.behavior = .transient
         popover.animates = true
+        popover.hasFullSizeContent = true            // our solid background reaches into the arrow
+        popover.delegate = self
     }
 
     func toggle(from anchor: NSView) {
         if popover.isShown { popover.performClose(nil); return }
         popover.contentViewController = NSHostingController(rootView: StatusView(
             focus: app.focus, settings: app.settings, oneThing: app.oneThing, companion: app.companion,
-            close: { [weak self] in self?.popover.performClose(nil) }))
-        NSApp.activateIgnoringOtherApps()          // so the thought field can take typing
+            close: { [weak self] in self?.popover.performClose(nil) },
+            fullScreen: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.app.focusScreen.show(byHand: true)
+            }))
+        activateWithoutRaisingOtherWindows()       // so the thought field can take typing
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
+
+    /// Becoming the active app brings every Bassotto window forward, so a dashboard left open
+    /// behind her other apps jumped in front with the timer. Hide those windows while we
+    /// activate, then put them back where they were: just under the app she was using.
+    private func activateWithoutRaisingOtherWindows() {
+        guard !NSApp.isActive else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+        let behind = NSApp.windows.filter { $0.isVisible && $0.level == .normal && !($0 is NSPanel) }
+        behind.forEach { $0.orderOut(nil) }
+        NSApp.activateIgnoringOtherApps()
+        let anchorWindow = previousApp.flatMap { Self.frontWindowNumber(of: $0.processIdentifier) }
+        for window in behind {
+            if let anchorWindow { window.order(.below, relativeTo: anchorWindow) } else { window.orderBack(nil) }
+        }
+    }
+
+    /// The topmost normal window of another app, by its window-server number.
+    private static func frontWindowNumber(of pid: pid_t) -> Int? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        return list.first {
+            ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
+        }?[kCGWindowNumber as String] as? Int
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        // Hand the keyboard back, unless she moved on to one of our windows (e.g. the dashboard).
+        if let previousApp, NSApp.keyWindow == nil || NSApp.keyWindow === popover.contentViewController?.view.window {
+            previousApp.activate()
+        }
+        previousApp = nil
     }
 }
 
@@ -30,6 +72,7 @@ private struct StatusView: View {
     let oneThing: OneThingStore
     let companion: Companion
     let close: () -> Void
+    let fullScreen: () -> Void
 
     @State private var newThought = ""
     @State private var showSettings = false
@@ -46,6 +89,8 @@ private struct StatusView: View {
         }
         .padding(16)
         .frame(width: 300)
+        // A solid, Apple-like card instead of see-through glass: easier to read over anything.
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.94).ignoresSafeArea())
     }
 
     // MARK: Timer
@@ -103,6 +148,13 @@ private struct StatusView: View {
                         .buttonStyle(.bordered)
                 }
                 Spacer(minLength: 0)
+                if focus.isRunning {
+                    Button(action: fullScreen) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Full screen")
+                }
                 Button { withAnimation(.snappy) { showSettings.toggle() } } label: {
                     Image(systemName: "slider.horizontal.3")
                 }

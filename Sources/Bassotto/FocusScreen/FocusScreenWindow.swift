@@ -15,6 +15,10 @@ final class FocusScreenController {
     private var previousApp: NSRunningApplication?
     /// She minimized it: stay out of the way until this session is over.
     private var minimizedThisSession = false
+    /// Today's one thing (nil if none or done), shown under the timer.
+    var oneThing: () -> String? = { nil }
+    /// The template to use when she opens it by hand while the setting is Off.
+    static let fallbackStyle: FocusScreenStyle = .minimal
 
     init(settings: AppSettings, focus: FocusTimer) {
         self.settings = settings
@@ -39,8 +43,9 @@ final class FocusScreenController {
 
     // MARK: Show / close
 
-    func show() {
-        guard isAvailable else { return }
+    /// Open it. `byHand` (the timer's full-screen button) works even with the setting Off.
+    func show(byHand: Bool = false) {
+        guard focus.isRunning, byHand || settings.focusScreen != .off else { return }
         minimizedThisSession = false
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         guard let screen else { return }
@@ -54,7 +59,8 @@ final class FocusScreenController {
 
         let window = FocusScreenWindow(frame: screen.frame)
         window.onEscape = { [weak self] in self?.minimize() }
-        let root = FocusScreenRoot(focus: focus, style: settings.focusScreen, reduceMotion: settings.reduceMotion,
+        let root = FocusScreenRoot(focus: focus, style: settings.focusScreen == .off ? Self.fallbackStyle : settings.focusScreen,
+                                   oneThing: oneThing, reduceMotion: settings.reduceMotion,
                                    minimize: { [weak self] in self?.minimize() })
         window.contentView = NSHostingView(rootView: root)
         self.window = window
@@ -128,6 +134,7 @@ final class FocusScreenWindow: NSWindow {
 private struct FocusScreenRoot: View {
     let focus: FocusTimer
     let style: FocusScreenStyle
+    let oneThing: () -> String?
     let reduceMotion: Bool
     let minimize: () -> Void
 
@@ -137,7 +144,8 @@ private struct FocusScreenRoot: View {
 
     var body: some View {
         let face = FocusFace(seconds: focus.secondsLeft, total: Int(focus.duration), isBreak: focus.mode == .rest,
-                             round: focus.session.map { "Round \($0.roundsDone + (focus.mode == .focus ? 1 : 0)) of ~\($0.plannedRounds)" })
+                             round: focus.session.map { "Round \($0.roundsDone + (focus.mode == .focus ? 1 : 0)) of ~\($0.plannedRounds)" },
+                             oneThing: oneThing())
         FocusScreenTemplateView(
             style: style, face: face, controlsVisible: controlsVisible, reduceMotion: reduceMotion,
             actions: FocusScreenActions(

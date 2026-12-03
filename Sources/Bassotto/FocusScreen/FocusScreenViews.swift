@@ -56,7 +56,7 @@ struct FocusScreenTemplateView: View {
 
 // MARK: - Shared pieces
 
-/// +5 min · Skip break · Stop, as soft glass capsules.
+/// +5 min · Skip break · Stop, as soft glass capsules of equal width, centred under the timer.
 struct FocusControlsRow: View {
     let face: FocusFace
     let actions: FocusScreenActions
@@ -66,21 +66,23 @@ struct FocusControlsRow: View {
 
     var body: some View {
         HStack(spacing: 12 * u) {
-            pill("+5 min", "plus", actions.extend)
+            pill("+5 min", actions.extend)
             if face.isBreak, let skip = actions.skipBreak {
-                pill("Skip break", "forward.fill", skip)
+                pill("Skip break", skip)
             }
-            pill(actions.skipBreak != nil ? "End session" : "Stop", "stop.fill", actions.stop)
+            pill(actions.skipBreak != nil ? "End session" : "Stop", actions.stop)
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private func pill(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+    private func pill(_ title: String, _ action: @escaping () -> Void) -> some View {
         let ink = light ? Color.white : Color(red: 0.16, green: 0.27, blue: 0.21)
         return Button(action: action) {
-            Label(title, systemImage: symbol)
-                .labelStyle(PillLabelStyle(u: u))
+            Text(title)
+                .font(.system(size: 15 * u, weight: .medium, design: .rounded))
                 .foregroundStyle(ink.opacity(dim ? 0.7 : 0.95))
-                .padding(.horizontal, 20 * u)
+                .frame(minWidth: 112 * u)
+                .padding(.horizontal, 18 * u)
                 .padding(.vertical, 11 * u)
                 .background(ink.opacity(light ? (dim ? 0.08 : 0.16) : 0.08), in: Capsule())
                 .overlay(Capsule().strokeBorder(ink.opacity(light ? (dim ? 0.12 : 0.28) : 0.16), lineWidth: 1))
@@ -90,13 +92,54 @@ struct FocusControlsRow: View {
     }
 }
 
-private struct PillLabelStyle: LabelStyle {
+/// Today's one thing, as a quiet line under the timer: "★ Finish the moodboard".
+struct OneThingLine: View {
+    let text: String?
+    let ink: Color
     let u: CGFloat
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 7 * u) {
-            configuration.icon.font(.system(size: 11 * u, weight: .bold))
-            configuration.title.font(.system(size: 15 * u, weight: .medium, design: .rounded))
+    var design: Font.Design = .rounded
+
+    var body: some View {
+        if let text, !text.isEmpty {
+            HStack(spacing: 8 * u) {
+                Image(systemName: "star.fill").font(.system(size: 12 * u, weight: .semibold))
+                Text(text).font(.system(size: 17 * u, weight: .medium, design: design)).lineLimit(1)
+            }
+            .foregroundStyle(ink)
+            .padding(.horizontal, 16 * u)
+            .padding(.vertical, 8 * u)
+            .background(ink.opacity(0.1), in: Capsule())
+            .frame(maxWidth: 760 * u)
         }
+    }
+}
+
+/// Fine film grain, made once and tiled: gives the gradients a soft printed look.
+enum Grain {
+    @MainActor static let tile: NSImage = {
+        let side = 192
+        var rng = SystemRandomNumberGenerator()
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        for i in 0..<(side * side) {
+            let v = UInt8.random(in: 0...255, using: &rng)
+            bytes[i * 4] = v; bytes[i * 4 + 1] = v; bytes[i * 4 + 2] = v; bytes[i * 4 + 3] = 255
+        }
+        let provider = CGDataProvider(data: Data(bytes) as CFData)!
+        let cg = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
+                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        return NSImage(cgImage: cg, size: NSSize(width: side / 2, height: side / 2))
+    }()
+}
+
+struct GrainOverlay: View {
+    var opacity: Double = 0.16
+    var body: some View {
+        Image(nsImage: Grain.tile)
+            .resizable(resizingMode: .tile)
+            .blendMode(.overlay)
+            .opacity(opacity)
+            .allowsHitTesting(false)
     }
 }
 
@@ -178,8 +221,11 @@ private struct ArcScreen: View {
                     Text(face.round ?? " ")
                         .font(.system(size: 16 * u, weight: .regular))
                         .foregroundStyle(.white.opacity(0.72))
+                    OneThingLine(text: face.oneThing, ink: .white.opacity(0.92), u: u, design: .default)
+                        .frame(maxWidth: ring * 0.78)
+                        .padding(.top, 14 * u)
                 }
-                .offset(y: 6 * u)
+                .offset(y: face.oneThing == nil ? 6 * u : 28 * u)
             }
             .frame(width: ring, height: ring)
             VStack {
@@ -231,7 +277,10 @@ private struct BassottoScreen: View {
                 Text(face.round ?? " ")
                     .font(.system(size: 16 * u, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.75))
-                    .padding(.bottom, 30 * u)
+                    .padding(.bottom, face.oneThing == nil ? 30 * u : 18 * u)
+                if face.oneThing != nil {
+                    OneThingLine(text: face.oneThing, ink: .white.opacity(0.95), u: u).padding(.bottom, 26 * u)
+                }
                 controls
             }
             .offset(y: 10 * u)
@@ -328,6 +377,8 @@ private struct FlipScreen: View {
                 Text(face.round ?? " ")
                     .font(.system(size: 15 * u, weight: .medium))
                     .foregroundStyle(.white.opacity(0.32))
+                OneThingLine(text: face.oneThing, ink: .white.opacity(0.6), u: u, design: .default)
+                    .padding(.top, -14 * u)
             }
             .offset(y: -8 * u)
             VStack {
@@ -442,6 +493,8 @@ private struct MinimalScreen: View {
                     .font(.system(size: 150 * u, weight: .light, design: .monospaced))
                     .tracking(-4 * u)
                     .foregroundStyle(ink.opacity(0.88))
+                OneThingLine(text: face.oneThing, ink: ink.opacity(0.7), u: u, design: .monospaced)
+                    .padding(.top, 6 * u)
             }
             .offset(y: -12 * u)
             VStack {
@@ -451,14 +504,18 @@ private struct MinimalScreen: View {
         }
     }
 
+    /// A soft radial glow: white in the middle, melting into green at the edges, with film grain.
     private var background: some View {
-        let colors: [Color] = face.isBreak
-            ? [Color(hex: 0xB9D6D2), Color(hex: 0xCFE6E6), Color(hex: 0xE4F2F1)]
-            : [Color(hex: 0xB8CDB1), Color(hex: 0xCBE3CC), Color(hex: 0xE1F2E6)]
+        let edge = Color(hex: face.isBreak ? 0x8FBDB6 : 0x93BC8E)
+        let mid = Color(hex: face.isBreak ? 0xCFE7E3 : 0xD3E9CC)
         return ZStack {
-            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [.white.opacity(0.35), .clear], center: UnitPoint(x: 0.75, y: 0.8),
-                           startRadius: 0, endRadius: 700 * u)
+            edge
+            RadialGradient(stops: [
+                .init(color: Color(hex: 0xFBFDF8), location: 0),
+                .init(color: mid, location: 0.45),
+                .init(color: edge, location: 1),
+            ], center: UnitPoint(x: 0.5, y: 0.46), startRadius: 0, endRadius: 900 * u)
+            GrainOverlay(opacity: 0.22)
         }
     }
 }

@@ -29,6 +29,8 @@ struct FocusFace: Equatable {
     var isBreak: Bool
     /// "Round 2 of 8", in a session.
     var round: String?
+    /// Today's one thing, if she set one and it isn't done yet.
+    var oneThing: String? = nil
 
     /// 0…1, how much of the round is left.
     var fractionLeft: Double { total > 0 ? min(1, max(0, Double(seconds) / Double(total))) : 0 }
@@ -36,6 +38,6 @@ struct FocusFace: Equatable {
     var secs: Int { seconds % 60 }
     var clock: String { String(format: "%02d:%02d", minutes, secs) }
 
-    static let sample = FocusFace(seconds: 20 * 60 + 14, total: 25 * 60, isBreak: false, round: "Round 2 of 8")
+    static let sample = FocusFace(seconds: 20 * 60 + 14, total: 25 * 60, isBreak: false, round: "Round 2 of 8", oneThing: "Finish the moodboard")
     static let sampleBreak = FocusFace(seconds: 4 * 60 + 32, total: 5 * 60, isBreak: true, round: "Round 2 of 8")
 }
