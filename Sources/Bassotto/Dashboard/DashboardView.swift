@@ -249,6 +249,34 @@ private struct FocusPane: View {
             }
             .disabled(focus.isRunning)
 
+            Section {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 12)], spacing: 12) {
+                    ForEach(FocusScreenStyle.allCases) { style in
+                        Button { settings.focusScreen = style } label: {
+                            VStack(spacing: 6) {
+                                FocusScreenThumbnail(style: style, width: 112)
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .strokeBorder(Color.accentColor, lineWidth: settings.focusScreen == style ? 2.5 : 0)
+                                        .padding(-3))
+                                Text(style.label).font(.caption)
+                                    .foregroundStyle(settings.focusScreen == style ? .primary : .secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Focus screen: \(style.label)")
+                        .accessibilityAddTraits(settings.focusScreen == style ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 6)
+            } header: {
+                Text("Focus screen")
+            } footer: {
+                Text("A calm full-screen timer that opens when a focus round starts. Press Esc or the corner button to minimize it; the timer keeps running and the menu bar can bring it back.")
+            }
+
             Section("Today") {
                 LabeledContent("Focused", value: Self.duration(focus.focusedSecondsToday))
                 LabeledContent("Rounds", value: "\(focus.completedToday)")

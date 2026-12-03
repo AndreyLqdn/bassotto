@@ -72,6 +72,8 @@ final class AppSettings {
     var sessionMinutes: Int { didSet { defaults.set(sessionMinutes, forKey: "sessionMinutes") } }
     var longBreakMinutes: Int { didSet { defaults.set(longBreakMinutes, forKey: "longBreakMinutes") } }
     var longBreakEvery: Int { didSet { defaults.set(longBreakEvery, forKey: "longBreakEvery") } }
+    /// The full-screen focus screen that opens when a focus round starts (Off = never).
+    var focusScreen: FocusScreenStyle { didSet { defaults.set(focusScreen.rawValue, forKey: "focusScreen") } }
     /// When the end-of-day summary appears.
     var eveningHour: Int { didSet { defaults.set(eveningHour, forKey: "eveningHour") } }
     /// When he starts getting tired (winding down an hour before) and goes to bed.
@@ -122,6 +124,7 @@ final class AppSettings {
         sessionMinutes = defaults.object(forKey: "sessionMinutes") as? Int ?? 120
         longBreakMinutes = Self.int(defaults, "longBreakMinutes", 15)
         longBreakEvery = Self.int(defaults, "longBreakEvery", 4)
+        focusScreen = FocusScreenStyle(rawValue: defaults.string(forKey: "focusScreen") ?? "") ?? .off
         eveningHour = Self.int(defaults, "eveningHour", 18)
         bedtimeHour = Self.int(defaults, "bedtimeHour", 23)
         waterEvery = defaults.object(forKey: "waterEvery") as? Int ?? 60
