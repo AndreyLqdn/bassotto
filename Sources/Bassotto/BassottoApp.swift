@@ -43,6 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SystemNotifications.shared.start()
+        messenger.onAllRead = { [unowned self] in
+            stage.dog?.showHeart(false)
+            stage.dog?.showPolaroid(nil)
+        }
         stage.openDashboard = { [unowned self] in dashboard.show() }
         stage.weather = weather
         stage.stats = stats
@@ -188,9 +192,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// She's seen her messages: the dog puts down the polaroid and the heart.
     func clearMessageBadges() {
-        messenger.markAllRead()
-        stage.dog?.showHeart(false)
-        stage.dog?.showPolaroid(nil)
+        messenger.markAllRead()          // → onAllRead hides the heart and the polaroid
+    }
+
+    /// The heart only while something is actually unread (she may already be reading the chat).
+    private func showHeartIfUnread() {
+        if messenger.unreadCount > 0 { stage.dog?.showHeart(true) }
     }
 
     /// Distance between the two of you, when both locations are known.
@@ -210,14 +217,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stage.dog?.say("\(from) is thinking of you ❤️", seconds: 5)
         case .photo:
             // He holds it in his mouth as a little polaroid until she clicks it.
-            if let url = message.photoURL, let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            if messenger.unreadCount > 0, let url = message.photoURL, let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 stage.dog?.showPolaroid(image)
             } else {
-                stage.dog?.showHeart(true)
+                showHeartIfUnread()
             }
             stage.dog?.say("Look what \(from) sent! 📸", seconds: 4)
         case .voice:
-            stage.dog?.showHeart(true)
+            showHeartIfUnread()
             stage.dog?.say("A voice message from \(from)! 🎙️", seconds: 4)
             stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: "🎙️ Voice message",
                        buttons: [.init(title: "Play", prominent: true) { [unowned self] in
@@ -226,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  .init(title: "Reply") { [unowned self] in dashboard.show(section: .messages) }],
                        dismissAfter: 20, evenIfQuiet: true)
         case .file:
-            stage.dog?.showHeart(true)
+            showHeartIfUnread()
             stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: "📎 \(message.fileName ?? "A file")",
                        buttons: [.init(title: "Show", prominent: true) { [unowned self] in
                                      if let url = message.fileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -234,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  .init(title: "Reply") { [unowned self] in dashboard.show(section: .messages) }],
                        dismissAfter: 20, evenIfQuiet: true)
         case .text:
-            stage.dog?.showHeart(true)
+            showHeartIfUnread()
             stage.card(icon: HUD.pawsIcon, tint: [.pink], title: from, message: message.text ?? "",
                        buttons: [.init(title: "Reply", prominent: true) { [unowned self] in dashboard.show(section: .messages) },
                                  .init(title: "🤍") { [unowned self] in messenger.sendPing() }],

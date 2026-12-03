@@ -347,8 +347,12 @@ final class Messenger {
         pairingChanged()
     }
 
+    /// Called whenever everything has been read (the dog drops the heart and the polaroid).
+    @ObservationIgnored var onAllRead: () -> Void = {}
+
     /// Marks every incoming message as read.
     func markAllRead() {
+        defer { onAllRead() }
         let now = Date()
         var changed = false
         for i in messages.indices where !messages[i].fromMe && messages[i].readAt == nil {
