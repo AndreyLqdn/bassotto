@@ -19,17 +19,17 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.3.1</string>
+	<string>0.4.0</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSCameraUsageDescription</key>
-	<string>To take a photo to send to your person, only while the camera window is open.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>So your dog can give you a heads-up a few minutes before a meeting starts.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>To take a photo to send to your person, only while the camera window is open.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocationUsageDescription</key>
