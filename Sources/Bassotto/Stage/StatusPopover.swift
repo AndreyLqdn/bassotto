@@ -17,7 +17,7 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
-        popover.hasFullSizeContent = true            // the frosted tint reaches under the arrow too
+        // Never hasFullSizeContent: on the real dog it pushes the popover off to the side.
     }
 
     func toggle(from anchor: NSView) {
@@ -73,8 +73,7 @@ private struct StatusView: View {
         }
         .padding(16)
         .frame(width: 300)
-        // Still glass, just a touch more frosted than the bare popover so it reads over anything.
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.45).ignoresSafeArea())
+        // Plain system glass, so the arrow and the card are exactly the same colour.
     }
 
     // MARK: Timer

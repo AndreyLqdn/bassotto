@@ -28,13 +28,19 @@ struct FocusScreenTemplateView: View {
             let u = min(geo.size.width / 1440, geo.size.height / 900)
             ZStack {
                 switch style {
-                case .arc, .off: ArcScreen(face: face, u: u, controls: controls(u, light: true))
-                case .bassotto: BassottoScreen(face: face, u: u, liveDog: liveDog, controls: controls(u, light: true))
-                case .flip: FlipScreen(face: face, u: u, reduceMotion: reduceMotion, controls: controls(u, light: true, dim: true))
-                case .minimal: MinimalScreen(face: face, u: u, controls: controls(u, light: false))
+                case .arc, .off: ArcScreen(face: face, u: u, controls: AnyView(EmptyView()))
+                case .bassotto: BassottoScreen(face: face, u: u, liveDog: liveDog, controls: AnyView(EmptyView()))
+                case .flip: FlipScreen(face: face, u: u, reduceMotion: reduceMotion, controls: AnyView(EmptyView()))
+                case .minimal: MinimalScreen(face: face, u: u, controls: AnyView(EmptyView()))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            // The buttons: same place on every template, bottom centre of the screen.
+            .overlay(alignment: .bottom) {
+                controls(u, light: style != .minimal, dim: style == .flip)
+                    .frame(width: geo.size.width)
+                    .padding(.bottom, 56 * u)
+            }
             .overlay(alignment: .topLeading) {
                 if interactive {
                     MinimizeButton(light: style != .minimal, onDark: style == .flip, action: actions.minimize)
@@ -80,15 +86,17 @@ struct FocusControlsRow: View {
     private func pill(_ title: String, _ action: @escaping () -> Void) -> some View {
         let ink = light ? Color.white : Color(red: 0.16, green: 0.27, blue: 0.21)
         return Button(action: action) {
-            Text(title)
-                .font(.system(size: 15 * u, weight: .medium, design: .rounded))
-                .foregroundStyle(ink.opacity(dim ? 0.7 : 0.95))
-                .frame(minWidth: 112 * u)
-                .padding(.horizontal, 18 * u)
-                .padding(.vertical, 11 * u)
-                .background(ink.opacity(light ? (dim ? 0.08 : 0.16) : 0.08), in: Capsule())
-                .overlay(Capsule().strokeBorder(ink.opacity(light ? (dim ? 0.12 : 0.28) : 0.16), lineWidth: 1))
-                .contentShape(Capsule())
+            // Every button the same size, the outline drawn inside the shape: a perfectly even row.
+            ZStack {
+                Capsule().fill(ink.opacity(light ? (dim ? 0.08 : 0.16) : 0.08))
+                Capsule().strokeBorder(ink.opacity(light ? (dim ? 0.12 : 0.28) : 0.16), lineWidth: 1)
+                Text(title)
+                    .font(.system(size: 15 * u, weight: .medium, design: .rounded))
+                    .foregroundStyle(ink.opacity(dim ? 0.7 : 0.95))
+                    .lineLimit(1)
+            }
+            .frame(width: 150 * u, height: 42 * u)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
