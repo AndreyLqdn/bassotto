@@ -20,6 +20,11 @@ final class RadialMenu {
     /// Whether the menu is on screen.
     private(set) var isShown = false
 
+    /// True right after a click on the dog closed the menu, so that same click doesn't open
+    /// it again a moment later: clicking him toggles the menu.
+    var justClosedByOwnClick: Bool { Date().timeIntervalSince(closedByOwnClickAt) < 0.8 }
+    private var closedByOwnClickAt = Date.distantPast
+
     private let model = RadialMenuModel()
     private var panel: RadialMenuPanel?
     private var monitors: [Any] = []
@@ -58,6 +63,12 @@ final class RadialMenu {
         let panel = panel ?? makePanel()
         self.panel = panel
         panel.setFrame(CGRect(origin: origin, size: size), display: false)
+        // Replace a fade-out that may still be running: a plain `alphaValue = 1` could be
+        // overwritten by its last frames and leave an invisible menu.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel.animator().alphaValue = 1
+        }
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         panel.makeKey()
@@ -98,7 +109,7 @@ final class RadialMenu {
     private func makePanel() -> RadialMenuPanel {
         let panel = RadialMenuPanel(size: RadialMenuLayout.panelSize)
         panel.onEscape = { [weak self] in self?.hide() }
-        let host = NSHostingView(rootView: RadialMenuView(model: model))
+        let host = FirstClickHostingView(rootView: RadialMenuView(model: model))
         host.frame = CGRect(origin: .zero, size: RadialMenuLayout.panelSize)
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
@@ -113,7 +124,10 @@ final class RadialMenu {
         if let local = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if event.window !== self.panel || self.model.hitIndex(at: event.locationInWindow, height: RadialMenuLayout.panelSize.height) == nil {
+                if event.window !== self.panel {
+                    if event.window is StagePanel { self.closedByOwnClickAt = Date() }
+                    self.hide()
+                } else if self.model.hitIndex(at: event.locationInWindow, height: RadialMenuLayout.panelSize.height) == nil {
                     self.hide()
                 }
             }
@@ -228,6 +242,12 @@ private final class RadialMenuPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onEscape() }
+}
+
+/// Takes the very first click, so a button works even when the panel isn't the key window
+/// (another app in front).
+private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 // MARK: - Views

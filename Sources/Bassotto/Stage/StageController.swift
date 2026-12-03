@@ -306,7 +306,9 @@ final class StageController: NSObject {
     private func click() {
         chime.stop()
         guard let dog else { return }
-        if wakeIfAsleep() { return }
+        // A click on him while he dozes wakes him and still opens the menu (it used to only wake
+        // him, so after a while of reading or watching in another app the first click did nothing).
+        wakeIfAsleep()
         busyUntil = Date().addingTimeInterval(0.8)
         dog.wag(times: 1)
         onTap()

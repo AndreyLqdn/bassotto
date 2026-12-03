@@ -218,11 +218,12 @@ final class Companion {
 
     func showCapture() { capture.show() }
 
-    // MARK: Quick menu (double-click)
+    // MARK: Quick menu (a click on him)
 
     func showQuickMenu() {
         guard let dog = stage.dog, let point = dog.headOnScreen else { return }
         if radial.isShown { radial.hide(); return }
+        if radial.justClosedByOwnClick { return }        // this click on him just closed it
         let focusRunning = focus.isRunning
         var items: [RadialMenu.Item] = [
             .init(symbol: focusRunning ? "stop.fill" : "timer",
@@ -233,12 +234,9 @@ final class Companion {
                 if self.focus.isRunning { self.focus.stop() } else { self.settings.startFocus(on: self.focus) }
             },
             .init(symbol: "square.and.pencil", title: "Thought or one thing", tint: .yellow) { [weak self] in self?.capture.show() },
-            .init(symbol: focusModeOn ? "bell.fill" : "moon.fill", title: focusModeOn ? "End focus mode" : "Quiet for 1 hour",
-                  tint: .indigo) { [weak self] in
-                guard let self else { return }
-                self.setFocusMode(minutes: self.focusModeOn ? nil : 60)
-            },
         ]
+        // Focus mode (quiet for a while) isn't here on purpose: one stray tap silenced him,
+        // and her person's messages, for an hour. It lives in Settings and the status popover.
         items += extraMenuItems()
         items.append(.init(symbol: "pawprint.fill", title: "Dashboard", tint: .pink) { [weak self] in self?.stage.openDashboard() })
         radial.show(items: items, around: point)

@@ -169,10 +169,17 @@ final class SpriteDog: NSView {
             onDoubleClick()
             return
         }
+        // Wait a moment for a possible second click, but never the whole system double-click
+        // interval (up to 5 s with a slow setting): the menu felt like it hadn't heard her, she
+        // clicked again, and that second click became a double-click (focus) instead of the menu.
+        // A double-click that comes after the menu opened still works (it closes the menu).
         let work = DispatchWorkItem { [weak self] in self?.onClick() }
         pendingClick = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(NSEvent.doubleClickInterval, Self.clickDelay), execute: work)
     }
+
+    /// How long a single click waits for a possible second one.
+    private static let clickDelay: TimeInterval = 0.28
 
     /// His head, in screen coordinates (where the quick menu fans out from).
     var headOnScreen: CGPoint? {
