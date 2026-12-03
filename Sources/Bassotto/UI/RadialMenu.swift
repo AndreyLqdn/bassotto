@@ -279,6 +279,8 @@ private struct RadialMenuView: View {
             .offset(out ? target : .zero)
             .animation(animation, value: model.expanded)
             .position(model.center)
+            // The hovered button (and its title above it) draws over its neighbours.
+            .zIndex(hovered ? 1 : 0)
     }
 }
 
