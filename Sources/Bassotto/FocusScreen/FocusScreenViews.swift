@@ -17,6 +17,8 @@ struct FocusScreenTemplateView: View {
     let face: FocusFace
     /// Her real dog (live window only); previews and thumbnails draw the plain art.
     var liveDog: SpriteDog? = nil
+    /// The Minimal screen's colour.
+    var tint: MinimalTint = .sage
     var controlsVisible = false
     var reduceMotion = false
     var actions = FocusScreenActions()
@@ -31,19 +33,20 @@ struct FocusScreenTemplateView: View {
                 case .arc, .off: ArcScreen(face: face, u: u, controls: AnyView(EmptyView()))
                 case .bassotto: BassottoScreen(face: face, u: u, liveDog: liveDog, controls: AnyView(EmptyView()))
                 case .flip: FlipScreen(face: face, u: u, reduceMotion: reduceMotion, controls: AnyView(EmptyView()))
-                case .minimal: MinimalScreen(face: face, u: u, controls: AnyView(EmptyView()))
+                case .minimal: MinimalScreen(face: face, u: u, tint: tint, controls: AnyView(EmptyView()))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             // The buttons: same place on every template, bottom centre of the screen.
             .overlay(alignment: .bottom) {
-                controls(u, light: style != .minimal, dim: style == .flip)
+                controls(u, light: style != .minimal, dim: style == .flip, ink: style == .minimal ? Color(hex: tint.ink) : nil)
                     .frame(width: geo.size.width)
                     .padding(.bottom, 56 * u)
             }
             .overlay(alignment: .topLeading) {
                 if interactive {
-                    MinimizeButton(light: style != .minimal, onDark: style == .flip, action: actions.minimize)
+                    MinimizeButton(light: style != .minimal, onDark: style == .flip, ink: style == .minimal ? Color(hex: tint.ink) : nil,
+                                   action: actions.minimize)
                         .opacity(controlsVisible ? 1 : 0.32)
                         .padding(28 * max(u, 0.8))
                 }
@@ -52,10 +55,10 @@ struct FocusScreenTemplateView: View {
         .ignoresSafeArea()
     }
 
-    private func controls(_ u: CGFloat, light: Bool, dim: Bool = false) -> AnyView {
+    private func controls(_ u: CGFloat, light: Bool, dim: Bool = false, ink: Color? = nil) -> AnyView {
         guard interactive else { return AnyView(EmptyView()) }
         return AnyView(
-            FocusControlsRow(face: face, actions: actions, light: light, dim: dim, u: u)
+            FocusControlsRow(face: face, actions: actions, light: light, dim: dim, inkOverride: ink, u: u)
                 .opacity(controlsVisible ? 1 : 0)
                 .allowsHitTesting(controlsVisible)
         )
@@ -70,6 +73,7 @@ struct FocusControlsRow: View {
     let actions: FocusScreenActions
     let light: Bool
     var dim = false
+    var inkOverride: Color? = nil
     let u: CGFloat
 
     var body: some View {
@@ -84,7 +88,7 @@ struct FocusControlsRow: View {
     }
 
     private func pill(_ title: String, _ action: @escaping () -> Void) -> some View {
-        let ink = light ? Color.white : Color(red: 0.16, green: 0.27, blue: 0.21)
+        let ink = inkOverride ?? (light ? Color.white : Color(red: 0.16, green: 0.27, blue: 0.21))
         return Button(action: action) {
             // Every button the same size, the outline drawn inside the shape: a perfectly even row.
             ZStack {
@@ -157,10 +161,11 @@ struct GrainOverlay: View {
 struct MinimizeButton: View {
     let light: Bool
     var onDark = false
+    var ink: Color? = nil
     let action: () -> Void
 
     var body: some View {
-        let ink = light ? Color.white : Color(red: 0.16, green: 0.27, blue: 0.21)
+        let ink = ink ?? (light ? Color.white : Color(red: 0.16, green: 0.27, blue: 0.21))
         Button(action: action) {
             Image(systemName: "arrow.down.right.and.arrow.up.left")
                 .font(.system(size: 12, weight: .bold))
@@ -190,7 +195,7 @@ private struct Eyebrow: View {
     }
 }
 
-private extension Color {
+extension Color {
     init(hex: UInt32) {
         self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
@@ -535,10 +540,11 @@ private struct FlipCard: View {
 private struct MinimalScreen: View {
     let face: FocusFace
     let u: CGFloat
+    var tint: MinimalTint = .sage
     let controls: AnyView
 
     var body: some View {
-        let ink = Color(hex: face.isBreak ? 0x24484A : 0x2A4434)
+        let ink = Color(hex: tint.ink)
         ZStack {
             background
             VStack(spacing: 18 * u) {
@@ -561,17 +567,17 @@ private struct MinimalScreen: View {
         }
     }
 
-    /// A soft radial glow: green in the middle, melting into white at the edges, with film grain.
+    /// A soft radial glow in her colour in the middle, melting into white at the edges, with film grain.
+    /// On a break the glow is fainter.
     private var background: some View {
-        let core = Color(hex: face.isBreak ? 0xB4DAD3 : 0xBCDDB6)
-        let mid = Color(hex: face.isBreak ? 0xD9EEEA : 0xDDEED8)
-        let edge = Color(hex: 0xF8FBF5)
+        let core = Color(hex: tint.core)
+        let strength = face.isBreak ? 0.7 : 1.0
         return ZStack {
-            edge
+            Color(hex: 0xFBFCFA)
             RadialGradient(stops: [
-                .init(color: core, location: 0),
-                .init(color: mid, location: 0.5),
-                .init(color: edge, location: 1),
+                .init(color: core.opacity(strength), location: 0),
+                .init(color: core.opacity(strength * 0.5), location: 0.5),
+                .init(color: core.opacity(0), location: 1),
             ], center: UnitPoint(x: 0.5, y: 0.46), startRadius: 0, endRadius: 900 * u)
             GrainOverlay(opacity: 0.22)
         }
@@ -584,6 +590,7 @@ private struct MinimalScreen: View {
 struct FocusScreenThumbnail: View {
     let style: FocusScreenStyle
     var width: CGFloat = 144
+    var tint: MinimalTint = .sage
 
     var body: some View {
         let height = width * 900 / 1440
@@ -594,7 +601,7 @@ struct FocusScreenThumbnail: View {
                     Image(systemName: "rectangle.slash").font(.system(size: width * 0.16)).foregroundStyle(.secondary)
                 }
             } else {
-                FocusScreenTemplateView(style: style, face: .sample, interactive: false)
+                FocusScreenTemplateView(style: style, face: .sample, tint: tint, interactive: false)
                     .frame(width: 1440, height: 900)
                     .scaleEffect(width / 1440, anchor: .topLeading)
                     .frame(width: width, height: height, alignment: .topLeading)

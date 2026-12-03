@@ -54,6 +54,9 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         let tip = dogWindow.convertPoint(toScreen: dog.convert(CGPoint(x: rect.midX, y: rect.maxY), to: nil))
         let move = { [weak self] in
             guard let window = self?.popover.contentViewController?.view.window else { return }
+            // Always the frosted "active" glass, not the see-through look macOS uses while
+            // Bassotto isn't the frontmost app (that's why it only looked right once clicked).
+            (window.contentView?.superview as? NSVisualEffectView)?.state = .active
             NSLog("Bassotto popover: window minY %.0f, dog head tip %.0f", window.frame.minY, tip.y)
             guard window.frame.minY > tip.y + 1 else { return }
             window.setFrameOrigin(CGPoint(x: window.frame.minX, y: tip.y))

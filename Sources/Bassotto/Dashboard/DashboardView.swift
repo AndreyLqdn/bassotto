@@ -254,7 +254,7 @@ private struct FocusPane: View {
                     ForEach(FocusScreenStyle.allCases) { style in
                         Button { settings.focusScreen = style } label: {
                             VStack(spacing: 6) {
-                                FocusScreenThumbnail(style: style, width: 112)
+                                FocusScreenThumbnail(style: style, width: 112, tint: settings.minimalTint)
                                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
                                     .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -271,6 +271,15 @@ private struct FocusPane: View {
                     }
                 }
                 .padding(.vertical, 6)
+                if settings.focusScreen == .minimal {
+                    LabeledContent("Colour") {
+                        HStack(spacing: 10) {
+                            ForEach(MinimalTint.allCases) { tint in
+                                TintSwatch(tint: tint, selected: settings.minimalTint == tint) { settings.minimalTint = tint }
+                            }
+                        }
+                    }
+                }
             } header: {
                 Text("Focus screen")
             } footer: {
@@ -414,5 +423,27 @@ final class DashboardWindow: NSObject, NSWindowDelegate {
             guard NSApp.isActive, let app, !app.isTerminated else { return }
             app.activate()
         }
+    }
+}
+
+/// One colour choice for the Minimal focus screen.
+private struct TintSwatch: View {
+    let tint: MinimalTint
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let core = Color(hex: tint.core)
+        let ring = Color(hex: tint.ink).opacity(0.25)
+        Button(action: action) {
+            Circle()
+                .fill(core)
+                .overlay(Circle().strokeBorder(ring, lineWidth: 1))
+                .frame(width: 22, height: 22)
+                .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: selected ? 2.5 : 0).padding(-4))
+        }
+        .buttonStyle(.plain)
+        .help(tint.label)
+        .accessibilityLabel("Minimal colour: \(tint.label)")
     }
 }
