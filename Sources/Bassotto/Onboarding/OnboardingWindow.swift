@@ -46,7 +46,7 @@ final class OnboardingWindow {
         let window = self.window ?? makeWindow()
         self.window = window
         Self.onScreen = self
-        NSApp.activate()
+        NSApp.activateIgnoringOtherApps()
         if !window.isVisible { window.center() }
         window.makeKeyAndOrderFront(nil)
     }

@@ -19,7 +19,7 @@ final class StatusPopover {
         popover.contentViewController = NSHostingController(rootView: StatusView(
             focus: app.focus, settings: app.settings, oneThing: app.oneThing, companion: app.companion,
             close: { [weak self] in self?.popover.performClose(nil) }))
-        NSApp.activate()          // so the thought field can take typing
+        NSApp.activateIgnoringOtherApps()          // so the thought field can take typing
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
     }
 }

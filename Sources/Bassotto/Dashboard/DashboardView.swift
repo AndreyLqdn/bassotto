@@ -343,15 +343,19 @@ final class DashboardWindow: NSObject, NSWindowDelegate {
 
     init(makeView: @escaping () -> DashboardView) { self.makeView = makeView }
 
-    /// Opens the dashboard and gives it the keyboard. Bassotto normally lives only in the menu
-    /// bar (an "accessory" app), and macOS often won't make such an app active, so typing went
-    /// to the app behind. While the dashboard is open he becomes a regular app (Dock icon),
-    /// and goes back to the menu bar when it closes.
+    /// The app that was in front before the dashboard opened (it gets the keyboard back on close).
+    private var previousApp: NSRunningApplication?
+
+    /// Opens the dashboard and gives it the keyboard. Bassotto lives only in the menu bar (an
+    /// "accessory" app, never in the Dock), and macOS won't make such an app active with a plain
+    /// `activate()` while another app is in front, so typing went to the app behind. It now
+    /// takes the front explicitly (see `activateIgnoringOtherApps`) and stays out of the Dock.
+    /// Not miniaturizable: a minimized window would sit in the Dock.
     func show(section: DashboardView.Section? = nil) {
         if let section { nav.section = section }
         if window == nil {
             let w = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 560),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = "Bassotto"
             w.toolbarStyle = .unified
@@ -361,17 +365,26 @@ final class DashboardWindow: NSObject, NSWindowDelegate {
             w.center()
             window = w
         }
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = front }
+        NSApp.activateIgnoringOtherApps()
         window?.makeKeyAndOrderFront(nil)
         // Activation can land a moment later: make sure the window ends up key.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            NSApp.activate()
-            self?.window?.makeKeyAndOrderFront(nil)
+            guard let window = self?.window, window.isVisible, !window.isKeyWindow else { return }
+            NSApp.activateIgnoringOtherApps()
+            window.makeKeyAndOrderFront(nil)
         }
     }
 
+    /// Hands the keyboard back to the app she was in: an accessory app with no window left
+    /// would otherwise stay in front with nothing to type into.
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        let app = previousApp
+        previousApp = nil
+        DispatchQueue.main.async {
+            guard NSApp.isActive, let app, !app.isTerminated else { return }
+            app.activate()
+        }
     }
 }
