@@ -153,7 +153,11 @@ final class MicMonitor {
             rebindInputDevice()
             return
         }
-        let now = Self.isRunning(inputDevice)
+        // The device's "running somewhere" flag is also set when it only plays sound: AirPods,
+        // headsets and USB/Bluetooth speakerphones are one device for both directions, so
+        // music or a video counted as a call and the message woof was silenced. When macOS can
+        // tell (CoreAudio process objects), only an app actually capturing input counts.
+        let now = Self.isRunning(inputDevice) && (Self.someProcessCapturesInput() ?? true)
         guard now != inCall else { return }
         inCall = now
         onChange(now)
@@ -167,6 +171,33 @@ final class MicMonitor {
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device
         )
         return status == noErr ? device : AudioObjectID(kAudioObjectUnknown)
+    }
+
+    /// Whether any app is recording from an input right now, from CoreAudio's per-process
+    /// "running input" flag (no permission needed, nothing is opened). Nil if it can't be read.
+    private static func someProcessCapturesInput() -> Bool? {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return nil }
+        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard !processes.isEmpty,
+              AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return nil }
+
+        address.mSelector = kAudioProcessPropertyIsRunningInput
+        var readAny = false
+        for process in processes {
+            var running: UInt32 = 0
+            var valueSize = UInt32(MemoryLayout<UInt32>.size)
+            guard AudioObjectGetPropertyData(process, &address, 0, nil, &valueSize, &running) == noErr else { continue }
+            readAny = true
+            if running != 0 { return true }
+        }
+        return readAny ? false : nil
     }
 
     private static func isRunning(_ device: AudioObjectID) -> Bool {

@@ -111,7 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .ping: content.body = "❤️ Thinking of you"
         default: return
         }
-        content.sound = settings.soundsOn ? .default : nil
+        // Silent: the dog's woof already plays for every message (one sound per message).
+        content.sound = nil
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: message.id, content: content, trigger: nil))
     }

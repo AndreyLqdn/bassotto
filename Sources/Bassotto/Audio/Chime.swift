@@ -55,18 +55,28 @@ final class Chime {
     func sleepyBark() { if !playRecording("puppy-whine") { play(sleepyBarkBuffer) } }
 
     /// Real recordings (CC0, see Support/Sounds/CREDITS.md), kept alive while they play.
-    private var recordings: [String: AVAudioPlayer] = [:]
+    private var playing: [String: AVAudioPlayer] = [:]
+    private var lastPlayed: [String: Date] = [:]
 
+    /// Plays a bundled recording with a fresh player every time. One cached player used to be
+    /// reused forever: after the Mac slept or the output changed (AirPods, a display's speakers,
+    /// headphones) it could report success and play nothing, so a message sometimes arrived
+    /// without its woof. A burst (messages caught up after a reconnect) gets one sound.
     private func playRecording(_ name: String) -> Bool {
-        if recordings[name] == nil,
-           let url = Bundle.main.url(forResource: name, withExtension: "m4a", subdirectory: "Sounds") {
-            recordings[name] = try? AVAudioPlayer(contentsOf: url)
-            recordings[name]?.prepareToPlay()
-        }
-        guard let player = recordings[name] else { return false }
+        guard let url = Bundle.main.url(forResource: name, withExtension: "m4a", subdirectory: "Sounds") else { return false }
+        if let last = lastPlayed[name], Date().timeIntervalSince(last) < 1.2 { return true }
+        guard let player = try? AVAudioPlayer(contentsOf: url) else { return false }
         player.volume = volume
-        player.currentTime = 0
-        return player.play()
+        player.prepareToPlay()
+        guard player.play() else { return false }
+        lastPlayed[name] = Date()
+        playing[name] = player
+        // Kept until it has played (an AVAudioPlayer that's released stops mid-sound).
+        DispatchQueue.main.asyncAfter(deadline: .now() + player.duration + 0.5) { [weak self, weak player] in
+            guard let self, let player, self.playing[name] === player else { return }
+            self.playing[name] = nil
+        }
+        return true
     }
 
     /// "Poof!": a soft burst of air with a little low thump (cartoon smoke cloud).
