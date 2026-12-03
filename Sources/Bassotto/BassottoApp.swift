@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var stage = StageController(settings: settings, focus: focus)
     lazy var companion = Companion(stage: stage, settings: settings, focus: focus, oneThing: oneThing)
     lazy var status = StatusPopover(app: self)
+    lazy var focusScreen = FocusScreenController(settings: settings, focus: focus)
     lazy var dashboard = DashboardWindow { [unowned self] in
         DashboardView(app: self)
     }
@@ -41,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stage.onBadgeClick = { [unowned self] in dashboard.show(section: .messages) }
         stage.onBarClick = { [unowned self] anchor in status.toggle(from: anchor) }
         stage.start()
+        hookFocusScreen()
 
         // Open at login is on by default (she can turn it off in Settings).
         if !UserDefaults.standard.bool(forKey: "loginDefaulted") {
@@ -96,6 +98,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if location.authorized || (settings.shareLocation && messenger.isPaired) { location.requestAndStart() }
 
         if OnboardingWindow.isNeeded { showOnboarding() }
+    }
+
+    /// The focus screen follows the timer: it opens when a focus round starts and closes
+    /// when the session ends. Chained after the stage's own handlers (set in `stage.start()`).
+    private func hookFocusScreen() {
+        let started = focus.onStart, ended = focus.onEnd
+        focus.onStart = { [unowned self] mode, total, remaining in
+            started(mode, total, remaining)
+            focusScreen.roundStarted(mode, total: total, remaining: remaining)
+        }
+        focus.onEnd = { [unowned self] mode, finished, continuing in
+            ended(mode, finished, continuing)
+            focusScreen.roundEnded(continuing: continuing)
+        }
     }
 
     /// When he's put to bed or she's away from the Mac, messages also become real macOS
@@ -275,6 +291,9 @@ private struct MenuContent: View {
         Button("Open Dashboard…") { app.dashboard.show() }
             .keyboardShortcut(",")
         if app.focus.isRunning {
+            if app.settings.focusScreen != .off {
+                Button("Show focus screen") { app.focusScreen.show() }
+            }
             Button(app.focus.session != nil ? "End focus session" : "Stop focus") { app.focus.stop() }
         } else {
             Menu("Start focus") {
