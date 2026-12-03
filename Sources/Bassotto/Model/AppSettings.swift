@@ -75,6 +75,8 @@ final class AppSettings {
     /// The full-screen focus screen that opens when a focus round starts (Off = never).
     var focusScreen: FocusScreenStyle { didSet { defaults.set(focusScreen.rawValue, forKey: "focusScreen") } }
     var minimalTint: MinimalTint { didSet { defaults.set(minimalTint.rawValue, forKey: "minimalTint") } }
+    var arcTint: ScreenTint { didSet { defaults.set(arcTint.rawValue, forKey: "arcTint") } }
+    var bassottoTint: ScreenTint { didSet { defaults.set(bassottoTint.rawValue, forKey: "bassottoTint") } }
     /// When the end-of-day summary appears.
     var eveningHour: Int { didSet { defaults.set(eveningHour, forKey: "eveningHour") } }
     /// When he starts getting tired (winding down an hour before) and goes to bed.
@@ -127,6 +129,8 @@ final class AppSettings {
         longBreakEvery = Self.int(defaults, "longBreakEvery", 4)
         focusScreen = FocusScreenStyle(rawValue: defaults.string(forKey: "focusScreen") ?? "") ?? .off
         minimalTint = MinimalTint(rawValue: defaults.string(forKey: "minimalTint") ?? "") ?? .sage
+        arcTint = ScreenTint(rawValue: defaults.string(forKey: "arcTint") ?? "") ?? .rose
+        bassottoTint = ScreenTint(rawValue: defaults.string(forKey: "bassottoTint") ?? "") ?? .terracotta
         eveningHour = Self.int(defaults, "eveningHour", 18)
         bedtimeHour = Self.int(defaults, "bedtimeHour", 23)
         waterEvery = defaults.object(forKey: "waterEvery") as? Int ?? 60

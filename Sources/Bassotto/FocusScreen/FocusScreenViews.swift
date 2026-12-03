@@ -19,6 +19,8 @@ struct FocusScreenTemplateView: View {
     var liveDog: SpriteDog? = nil
     /// The Minimal screen's colour.
     var tint: MinimalTint = .sage
+    var arcTint: ScreenTint = .rose
+    var bassottoTint: ScreenTint = .terracotta
     var controlsVisible = false
     var reduceMotion = false
     var actions = FocusScreenActions()
@@ -30,8 +32,8 @@ struct FocusScreenTemplateView: View {
             let u = min(geo.size.width / 1440, geo.size.height / 900)
             ZStack {
                 switch style {
-                case .arc, .off: ArcScreen(face: face, u: u, controls: AnyView(EmptyView()))
-                case .bassotto: BassottoScreen(face: face, u: u, liveDog: liveDog, controls: AnyView(EmptyView()))
+                case .arc, .off: ArcScreen(face: face, u: u, tint: arcTint, controls: AnyView(EmptyView()))
+                case .bassotto: BassottoScreen(face: face, u: u, liveDog: liveDog, tint: bassottoTint, controls: AnyView(EmptyView()))
                 case .flip: FlipScreen(face: face, u: u, reduceMotion: reduceMotion, controls: AnyView(EmptyView()))
                 case .minimal: MinimalScreen(face: face, u: u, tint: tint, controls: AnyView(EmptyView()))
                 }
@@ -207,6 +209,7 @@ extension Color {
 private struct ArcScreen: View {
     let face: FocusFace
     let u: CGFloat
+    var tint: ScreenTint = .rose
     let controls: AnyView
 
     var body: some View {
@@ -250,16 +253,16 @@ private struct ArcScreen: View {
         }
     }
 
+    /// Her colour as a diagonal gradient; on a break it's softened with a veil of white.
     private var background: some View {
-        let colors: [Color] = face.isBreak
-            ? [Color(hex: 0xDCC0D2), Color(hex: 0xC3A4C4), Color(hex: 0xA488B3)]
-            : [Color(hex: 0xE6B4B1), Color(hex: 0xD49AA1), Color(hex: 0xBC8194)]
+        let colors = tint.gradient.map { Color(hex: $0) }
         return ZStack {
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
             RadialGradient(colors: [.white.opacity(0.2), .clear], center: UnitPoint(x: 0.22, y: 0.12),
                            startRadius: 0, endRadius: 900 * u)
-            RadialGradient(colors: [Color(hex: face.isBreak ? 0x8C76A8 : 0xB57489).opacity(0.35), .clear],
+            RadialGradient(colors: [Color(hex: tint.glow).opacity(0.35), .clear],
                            center: UnitPoint(x: 0.9, y: 1), startRadius: 0, endRadius: 800 * u)
+            if face.isBreak { Color.white.opacity(0.12) }
         }
     }
 }
@@ -276,6 +279,7 @@ private struct BassottoScreen: View {
     let face: FocusFace
     let u: CGFloat
     var liveDog: SpriteDog? = nil
+    var tint: ScreenTint = .terracotta
     let controls: AnyView
 
     var body: some View {
@@ -335,14 +339,14 @@ private struct BassottoScreen: View {
         }
     }
 
+    /// Her colour top to bottom, with a warm light behind him; softer on a break.
     private var background: some View {
-        let colors: [Color] = face.isBreak
-            ? [Color(hex: 0xE7A99B), Color(hex: 0xD38E86), Color(hex: 0xB5737A)]
-            : [Color(hex: 0xEE9B86), Color(hex: 0xDD7A64), Color(hex: 0xC2604C)]
+        let colors = tint.gradient.map { Color(hex: $0) }
         return ZStack {
             LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
-            RadialGradient(colors: [Color(hex: 0xFFD3BC).opacity(0.45), .clear], center: UnitPoint(x: 0.5, y: 0.22),
+            RadialGradient(colors: [Color.white.opacity(0.32), .clear], center: UnitPoint(x: 0.5, y: 0.22),
                            startRadius: 0, endRadius: 700 * u)
+            if face.isBreak { Color.white.opacity(0.12) }
         }
     }
 }
@@ -591,6 +595,8 @@ struct FocusScreenThumbnail: View {
     let style: FocusScreenStyle
     var width: CGFloat = 144
     var tint: MinimalTint = .sage
+    var arcTint: ScreenTint = .rose
+    var bassottoTint: ScreenTint = .terracotta
 
     var body: some View {
         let height = width * 900 / 1440
@@ -601,7 +607,8 @@ struct FocusScreenThumbnail: View {
                     Image(systemName: "rectangle.slash").font(.system(size: width * 0.16)).foregroundStyle(.secondary)
                 }
             } else {
-                FocusScreenTemplateView(style: style, face: .sample, tint: tint, interactive: false)
+                FocusScreenTemplateView(style: style, face: .sample, tint: tint, arcTint: arcTint, bassottoTint: bassottoTint,
+                                        interactive: false)
                     .frame(width: 1440, height: 900)
                     .scaleEffect(width / 1440, anchor: .topLeading)
                     .frame(width: width, height: height, alignment: .topLeading)

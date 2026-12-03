@@ -69,6 +69,7 @@ final class FocusScreenController {
         liveDog = style == .bassotto ? makeDog(BassottoScreenMetrics.dogWidth * u / SpriteDog.baseSize.width) : nil
         window.onEscape = { [weak self] in self?.minimize() }
         let root = FocusScreenRoot(focus: focus, style: style, liveDog: liveDog, tint: settings.minimalTint,
+                                  arcTint: settings.arcTint, bassottoTint: settings.bassottoTint,
                                    oneThing: oneThing, reduceMotion: settings.reduceMotion,
                                    minimize: { [weak self] in self?.minimize() })
         window.contentView = NSHostingView(rootView: root)
@@ -146,6 +147,8 @@ private struct FocusScreenRoot: View {
     let style: FocusScreenStyle
     let liveDog: SpriteDog?
     let tint: MinimalTint
+    let arcTint: ScreenTint
+    let bassottoTint: ScreenTint
     let oneThing: () -> String?
     let reduceMotion: Bool
     let minimize: () -> Void
@@ -159,7 +162,7 @@ private struct FocusScreenRoot: View {
                              round: focus.session.map { "Round \($0.roundsDone + (focus.mode == .focus ? 1 : 0)) of ~\($0.plannedRounds)" },
                              oneThing: oneThing())
         FocusScreenTemplateView(
-            style: style, face: face, liveDog: liveDog, tint: tint, controlsVisible: controlsVisible, reduceMotion: reduceMotion,
+            style: style, face: face, liveDog: liveDog, tint: tint, arcTint: arcTint, bassottoTint: bassottoTint, controlsVisible: controlsVisible, reduceMotion: reduceMotion,
             actions: FocusScreenActions(
                 extend: { focus.extend(minutes: 5) },
                 skipBreak: focus.session != nil ? { focus.skipBreak() } : nil,

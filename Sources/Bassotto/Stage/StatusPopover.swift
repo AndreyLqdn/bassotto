@@ -41,6 +41,7 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         } else {
             popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         }
+        becomeFrontmost()
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.popover.performClose(nil) }
         }
@@ -54,9 +55,6 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         let tip = dogWindow.convertPoint(toScreen: dog.convert(CGPoint(x: rect.midX, y: rect.maxY), to: nil))
         let move = { [weak self] in
             guard let window = self?.popover.contentViewController?.view.window else { return }
-            // Always the frosted "active" glass, not the see-through look macOS uses while
-            // Bassotto isn't the frontmost app (that's why it only looked right once clicked).
-            (window.contentView?.superview as? NSVisualEffectView)?.state = .active
             NSLog("Bassotto popover: window minY %.0f, dog head tip %.0f", window.frame.minY, tip.y)
             guard window.frame.minY > tip.y + 1 else { return }
             window.setFrameOrigin(CGPoint(x: window.frame.minX, y: tip.y))
@@ -68,9 +66,53 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         }
     }
 
+    /// The app she was in before the popover opened; it gets the front back when it closes.
+    private var previousApp: NSRunningApplication?
+
+    /// macOS draws a popover's glass light and frosted only while its app is the active one;
+    /// otherwise it's the grey see-through look. So Bassotto steps in front while the popover is
+    /// open, but any other Bassotto window (the dashboard) goes straight back behind her apps.
+    private func becomeFrontmost() {
+        let me = ProcessInfo.processInfo.processIdentifier
+        let front = NSWorkspace.shared.frontmostApplication
+        guard front?.processIdentifier != me else { return }
+        previousApp = front
+        let behind = NSApp.windows.filter {
+            $0.isVisible && $0.level == .normal && $0 !== popover.contentViewController?.view.window
+        }
+        let topOfFront = front.flatMap { Self.topWindowNumber(of: $0.processIdentifier) }
+        NSApp.activateIgnoringOtherApps()
+        popover.contentViewController?.view.window?.makeKey()
+        let tuck = {
+            guard let topOfFront else { return }
+            for window in behind { window.order(.below, relativeTo: topOfFront) }
+        }
+        tuck()
+        for delay in [0.05, 0.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { tuck() }
+        }
+    }
+
+    /// The front-most normal window of another app.
+    private static func topWindowNumber(of pid: pid_t) -> Int? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        return list.first {
+            ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0
+        }?[kCGWindowNumber as String] as? Int
+    }
+
     func popoverDidClose(_ notification: Notification) {
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
+        // Back to the app she was in, unless the popover handed over to the focus screen.
+        let previous = previousApp
+        previousApp = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, NSApp.isActive, !self.app.focusScreen.isShown,
+                  let previous, !previous.isTerminated else { return }
+            previous.activate()
+        }
     }
 }
 

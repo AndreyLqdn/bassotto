@@ -72,3 +72,36 @@ enum MinimalTint: String, CaseIterable, Identifiable {
         }
     }
 }
+
+/// The colour she picks for the Arc and Bassotto screens: a three-stop gradient plus a glow.
+enum ScreenTint: String, CaseIterable, Identifiable {
+    case rose, terracotta, lavender, ocean, sage, sunset, midnight
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+
+    /// Light to deep.
+    var gradient: [UInt32] {
+        switch self {
+        case .rose: [0xE6B4B1, 0xD49AA1, 0xBC8194]
+        case .terracotta: [0xEE9B86, 0xDD7A64, 0xC2604C]
+        case .lavender: [0xCDB8E3, 0xB09AD2, 0x8F7BB8]
+        case .ocean: [0xA9CBE6, 0x85AED6, 0x6489BC]
+        case .sage: [0xB9D3B0, 0x97BA92, 0x739D78]
+        case .sunset: [0xF5C08A, 0xEE9C78, 0xD9797A]
+        case .midnight: [0x5B5F8C, 0x43466E, 0x2D2F4F]
+        }
+    }
+
+    /// A deeper glow pooled in one corner.
+    var glow: UInt32 {
+        switch self {
+        case .rose: 0xB57489
+        case .terracotta: 0xA94E3E
+        case .lavender: 0x7D69A8
+        case .ocean: 0x4F73A6
+        case .sage: 0x5E8466
+        case .sunset: 0xC9606E
+        case .midnight: 0x7A7FB8
+        }
+    }
+}

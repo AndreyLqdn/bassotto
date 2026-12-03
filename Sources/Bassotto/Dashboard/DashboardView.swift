@@ -254,7 +254,8 @@ private struct FocusPane: View {
                     ForEach(FocusScreenStyle.allCases) { style in
                         Button { settings.focusScreen = style } label: {
                             VStack(spacing: 6) {
-                                FocusScreenThumbnail(style: style, width: 112, tint: settings.minimalTint)
+                                FocusScreenThumbnail(style: style, width: 112, tint: settings.minimalTint,
+                                                     arcTint: settings.arcTint, bassottoTint: settings.bassottoTint)
                                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
                                     .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -271,14 +272,22 @@ private struct FocusPane: View {
                     }
                 }
                 .padding(.vertical, 6)
-                if settings.focusScreen == .minimal {
+                switch settings.focusScreen {
+                case .minimal:
                     LabeledContent("Colour") {
                         HStack(spacing: 10) {
                             ForEach(MinimalTint.allCases) { tint in
-                                TintSwatch(tint: tint, selected: settings.minimalTint == tint) { settings.minimalTint = tint }
+                                TintSwatch(label: tint.label, fill: Color(hex: tint.core), ring: Color(hex: tint.ink),
+                                           selected: settings.minimalTint == tint) { settings.minimalTint = tint }
                             }
                         }
                     }
+                case .arc:
+                    ScreenTintRow(selection: $settings.arcTint)
+                case .bassotto:
+                    ScreenTintRow(selection: $settings.bassottoTint)
+                default:
+                    EmptyView()
                 }
             } header: {
                 Text("Focus screen")
@@ -404,14 +413,30 @@ final class DashboardWindow: NSObject, NSWindowDelegate {
         }
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = front }
+        let wasVisible = window?.isVisible == true
         NSApp.activateIgnoringOtherApps()
+        if !wasVisible { centreOnScreen() }
         window?.makeKeyAndOrderFront(nil)
+        // Its content settles its size a moment later (and grew it to the right): centre again.
+        if !wasVisible { DispatchQueue.main.async { [weak self] in self?.centreOnScreen() } }
         // Activation can land a moment later: make sure the window ends up key.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let window = self?.window, window.isVisible, !window.isKeyWindow else { return }
             NSApp.activateIgnoringOtherApps()
             window.makeKeyAndOrderFront(nil)
         }
+    }
+
+    /// Dead centre of the screen she's working on (the one with the pointer).
+    private func centreOnScreen() {
+        guard let window else { return }
+        window.layoutIfNeeded()
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        guard let area = screen?.visibleFrame else { return }
+        let size = window.frame.size
+        window.setFrameOrigin(CGPoint(x: (area.midX - size.width / 2).rounded(),
+                                      y: (area.midY - size.height / 2).rounded()))
     }
 
     /// Hands the keyboard back to the app she was in: an accessory app with no window left
@@ -426,24 +451,42 @@ final class DashboardWindow: NSObject, NSWindowDelegate {
     }
 }
 
-/// One colour choice for the Minimal focus screen.
-private struct TintSwatch: View {
-    let tint: MinimalTint
+/// The colour row for the Arc and Bassotto focus screens.
+private struct ScreenTintRow: View {
+    @Binding var selection: ScreenTint
+
+    var body: some View {
+        LabeledContent("Colour") {
+            HStack(spacing: 10) {
+                ForEach(ScreenTint.allCases) { tint in
+                    let stops = tint.gradient.map { Color(hex: $0) }
+                    TintSwatch(label: tint.label,
+                               fill: LinearGradient(colors: stops, startPoint: .topLeading, endPoint: .bottomTrailing),
+                               ring: Color(hex: tint.glow), selected: selection == tint) { selection = tint }
+                }
+            }
+        }
+    }
+}
+
+/// One colour choice for a focus screen.
+private struct TintSwatch<Fill: ShapeStyle>: View {
+    let label: String
+    let fill: Fill
+    let ring: Color
     let selected: Bool
     let action: () -> Void
 
     var body: some View {
-        let core = Color(hex: tint.core)
-        let ring = Color(hex: tint.ink).opacity(0.25)
         Button(action: action) {
             Circle()
-                .fill(core)
-                .overlay(Circle().strokeBorder(ring, lineWidth: 1))
+                .fill(fill)
+                .overlay(Circle().strokeBorder(ring.opacity(0.25), lineWidth: 1))
                 .frame(width: 22, height: 22)
                 .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: selected ? 2.5 : 0).padding(-4))
         }
         .buttonStyle(.plain)
-        .help(tint.label)
-        .accessibilityLabel("Minimal colour: \(tint.label)")
+        .help(label)
+        .accessibilityLabel("Colour: \(label)")
     }
 }
