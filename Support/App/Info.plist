@@ -26,6 +26,8 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>To take a photo to send to your person, only while the camera window is open.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>So your dog can give you a heads-up a few minutes before a meeting starts.</string>
 	<key>NSHighResolutionCapable</key>

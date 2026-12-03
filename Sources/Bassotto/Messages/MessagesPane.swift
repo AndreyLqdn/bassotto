@@ -177,6 +177,7 @@ private struct ChatView: View {
     @State private var cropImage: NSImage?
     @State private var recorder = VoiceRecorder()
     @State private var pasteMonitor: Any?
+    @State private var showCamera = false
 
     private static let reactions = ["❤️", "😂", "😮", "😢", "👍"]
 
@@ -500,6 +501,7 @@ private struct ChatView: View {
             } else {
             HStack(alignment: .center, spacing: 10) {
                 composerButton("paperclip", help: "Send a photo or a file (or paste one with ⌘V)", action: pickPhoto)
+                composerButton("camera", help: "Take a photo") { showCamera = true }
 
                 HStack(spacing: 6) {
                     TextField("Message", text: $draft, axis: .vertical)
@@ -550,6 +552,12 @@ private struct ChatView: View {
             }
         }
         .padding(12)
+        .sheet(isPresented: $showCamera) {
+            CameraSheet(onSend: { url in
+                showCamera = false
+                sendPhoto(url, removeAfter: true)
+            }, onCancel: { showCamera = false })
+        }
     }
 
     /// While recording: cancel, a red dot, the time and a level meter, send.
@@ -678,11 +686,14 @@ private struct ChatView: View {
         }
     }
 
-    private func sendPhoto(_ url: URL) {
+    private func sendPhoto(_ url: URL, removeAfter: Bool = false) {
         sending = true
         sendError = nil
         Task {
-            defer { sending = false }
+            defer {
+                sending = false
+                if removeAfter { try? FileManager.default.removeItem(at: url) }
+            }
             do {
                 try await messenger.send(photo: url)
             } catch {
