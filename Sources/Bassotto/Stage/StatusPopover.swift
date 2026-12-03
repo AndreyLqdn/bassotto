@@ -15,7 +15,6 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         super.init()
         popover.behavior = .transient
         popover.animates = true
-        popover.hasFullSizeContent = true            // our solid background reaches into the arrow
         popover.delegate = self
     }
 
@@ -28,6 +27,8 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
                 self?.popover.performClose(nil)
                 self?.app.focusScreen.show(byHand: true)
             }))
+        // Size it before showing, so macOS places it above the pill (not wherever it fits).
+        if let view = popover.contentViewController?.view { popover.contentSize = view.fittingSize }
         activateWithoutRaisingOtherWindows()       // so the thought field can take typing
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
     }
@@ -39,7 +40,11 @@ final class StatusPopover: NSObject, NSPopoverDelegate {
         guard !NSApp.isActive else { return }
         let front = NSWorkspace.shared.frontmostApplication
         previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
-        let behind = NSApp.windows.filter { $0.isVisible && $0.level == .normal && !($0 is NSPanel) }
+        // Only real document-style windows (the dashboard): never popovers, panels or the stage.
+        let behind = NSApp.windows.filter {
+            $0.isVisible && $0.level == .normal && !($0 is NSPanel) && $0.styleMask.contains(.titled)
+                && !NSStringFromClass(type(of: $0)).contains("Popover")
+        }
         behind.forEach { $0.orderOut(nil) }
         NSApp.activateIgnoringOtherApps()
         let anchorWindow = previousApp.flatMap { Self.frontWindowNumber(of: $0.processIdentifier) }
@@ -90,7 +95,7 @@ private struct StatusView: View {
         .padding(16)
         .frame(width: 300)
         // A solid, Apple-like card instead of see-through glass: easier to read over anything.
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.94).ignoresSafeArea())
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.94))
     }
 
     // MARK: Timer

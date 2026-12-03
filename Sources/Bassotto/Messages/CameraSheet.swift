@@ -83,7 +83,7 @@ final class CameraSession: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         }
     }
 
-    /// Takes one photo and returns its encoded data (JPEG, not mirrored).
+    /// Takes one photo and returns its encoded data (JPEG, mirrored like the preview).
     func capture() async throws -> Data {
         try await withCheckedThrowingContinuation { cont in
             queue.async {
@@ -122,11 +122,10 @@ final class CameraSession: NSObject, @unchecked Sendable, AVCapturePhotoCaptureD
         guard session.canAddInput(input), session.canAddOutput(output) else { throw Failure.cannotConfigure }
         session.addInput(input)
         session.addOutput(output)
-        // The saved photo is the real view (like Photo Booth's saved pictures with Auto Flip):
-        // only the live preview is mirrored.
+        // The photo stays mirrored, exactly as she saw herself in the preview (no flip after the shot).
         if let connection = output.connection(with: .video), connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false
-            connection.isVideoMirrored = false
+            connection.isVideoMirrored = true
         }
         configured = true
     }
