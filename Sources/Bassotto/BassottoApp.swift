@@ -28,6 +28,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var stage = StageController(settings: settings, focus: focus)
     lazy var companion = Companion(stage: stage, settings: settings, focus: focus, oneThing: oneThing)
     lazy var status = StatusPopover(app: self)
+    let quickMessage = QuickMessage()
+
+    /// Her person's name: what their Mac sends with each message, else what they signed the
+    /// personal notes with.
+    var partnerDisplayName: String {
+        if let name = messenger.partnerName, !name.isEmpty { return name }
+        return PersonalContent.shared.partner ?? "your person"
+    }
     lazy var dashboard = DashboardWindow { [unowned self] in
         DashboardView(app: self)
     }
@@ -49,13 +57,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         stats.start()
         companion.extraMenuItems = { [unowned self] in
-            guard messenger.isPaired else { return [] }
-            let name = messenger.partnerName ?? "your person"
+            // Not paired yet: "Message" opens the Messages pane (where pairing starts).
+            guard messenger.isPaired else {
+                return [.init(symbol: "message.fill", title: "Message", tint: .blue) { [unowned self] in
+                    dashboard.show(section: .messages)
+                }]
+            }
+            let name = partnerDisplayName
             return [.init(symbol: "heart.fill", title: "Send \(name) a heart", tint: .red) { [unowned self] in
-                messenger.sendPing()
-                stage.dog?.say("Sent ❤️")
-                stage.dog?.wag(times: 3)
-            }]
+                        messenger.sendPing()
+                        stage.dog?.say("Sent ❤️")
+                        stage.dog?.wag(times: 3)
+                    },
+                    .init(symbol: "message.fill", title: "Message \(name)", tint: .blue) { [unowned self] in
+                        quickMessage.show(to: partnerDisplayName, near: stage.dog?.headOnScreen)
+                    }]
+        }
+        quickMessage.send = { [unowned self] text in try await messenger.send(text: text) }
+        quickMessage.onSent = { [unowned self] _ in
+            stage.dog?.wag(times: 4)
+            stage.dog?.say("Sent to \(partnerDisplayName) 💌")
         }
         companion.start()
 
