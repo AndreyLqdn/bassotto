@@ -18,6 +18,20 @@ gets sleepy at bedtime, and carries messages, photos and voice notes from your p
   files, voice messages, and the distance between you.
 - **Polite.** Quiet during calls and in Focus mode, hidden from screen sharing, respects Reduce Motion.
 
+## Install
+
+Paste this into Terminal (macOS 14+, Apple Silicon):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AndreyLqdn/bassotto/main/install.sh | bash
+```
+
+It downloads the latest release, puts Bassotto in `/Applications` and launches him.
+Uninstall with the same command plus `-s -- --uninstall`.
+
+Prefer to download by hand? Grab `Bassotto.zip` from [Releases](https://github.com/AndreyLqdn/bassotto/releases).
+Builds aren't notarized yet, so the first time right-click the app → **Open**.
+
 ## Principles
 
 - **Native only.** Swift, SwiftUI, AppKit and Apple frameworks. No third-party dependencies.
